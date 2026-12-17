@@ -68,6 +68,8 @@ const isoInstantSchema = z.string().refine((value) => {
 }, 'Must be a valid ISO-8601 date-time with an explicit UTC offset.');
 
 const timeZoneSchema = z.string().refine((timeZone) => {
+  if (/^[+-]/.test(timeZone)) return false; // offsets are not IANA names
+
   try {
     new Intl.DateTimeFormat('en-US', { timeZone });
     return true;

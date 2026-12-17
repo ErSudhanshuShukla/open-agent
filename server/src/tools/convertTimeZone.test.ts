@@ -52,4 +52,13 @@ describe('convert-time-zone tool', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('rejects a raw offset as the timezone', async () => {
+    await expect(
+      convertTimeZone.invoke({
+        isoInstant: '2026-12-17T10:00:00Z',
+        timeZone: '+05:30',
+      }),
+    ).rejects.toThrow();
+  });
 });
