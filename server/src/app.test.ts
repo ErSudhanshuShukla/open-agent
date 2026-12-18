@@ -1,16 +1,28 @@
-import { describe, expect, it } from 'vitest';
+import mongoose from 'mongoose';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app.js';
 
 describe('HTTP foundation', () => {
-  it('returns the health success envelope', async () => {
-    const response = await request(createApp()).get('/api/health');
+  afterEach(vi.restoreAllMocks);
 
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({
+  it('returns 200 when MongoDB is connected', async () => {
+    vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(mongoose.STATES.connected);
+
+    await request(createApp()).get('/api/health').expect(200, {
       success: true,
       message: 'Service is healthy',
       data: { status: 'ok' },
+    });
+  });
+
+  it('returns 503 when MongoDB is disconnected', async () => {
+    vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(mongoose.STATES.disconnected);
+
+    await request(createApp()).get('/api/health').expect(503, {
+      success: false,
+      message: 'Service is temporarily unavailable',
+      error: { code: 'DATABASE_UNAVAILABLE', details: [] },
     });
   });
 
