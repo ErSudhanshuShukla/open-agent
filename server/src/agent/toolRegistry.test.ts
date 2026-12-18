@@ -14,7 +14,7 @@ function fakeTool(name: string, description: string) {
 describe('tool registry', () => {
   it('includes the built-in tools and every additional tool exported by index.tools.ts', () => {
     const names = tools.map(({ name }) => name);
-    expect(names).toEqual(expect.arrayContaining(['calculator', 'current_time']));
+    expect(names).toEqual(expect.arrayContaining(['calculator', 'current_time','get_current_weather']));
     expect(tools).toEqual(Object.values(registeredTools));
   });
 

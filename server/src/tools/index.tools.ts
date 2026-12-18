@@ -5,3 +5,4 @@ export { default as currentTime } from './currentTime.js';
 export { default as ipCountry } from './ipCountry.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as publicHolidays } from './publicHolidays.js';
+export { default as weather } from './weather.js';
