@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { Chat } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
@@ -11,6 +11,7 @@ type Props = {
   open: boolean;
   collapsed: boolean;
   onNewChat: () => void;
+  onRenameChat: (chatId: string, title: string) => Promise<void>;
   onSignOut: () => void;
   onClose: () => void;
   onCollapse: () => void;
@@ -20,10 +21,52 @@ function initials(name = '') {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join('') || '?';
 }
 
-export function ChatSidebar({ chats, chatId, userName, open, collapsed, onNewChat, onSignOut, onClose, onCollapse }: Props) {
+export function ChatSidebar({
+  chats,
+  chatId,
+  userName,
+  open,
+  collapsed,
+  onNewChat,
+  onRenameChat,
+  onSignOut,
+  onClose,
+  onCollapse,
+}: Props) {
   const [query, setQuery] = useState('');
+  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [renameError, setRenameError] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
   const search = query.trim().toLowerCase();
   const visibleChats = search ? chats.filter((chat) => (chat.title || 'New chat').toLowerCase().includes(search)) : chats;
+
+  function startRename(chat: Chat) {
+    setEditingChatId(chat.id);
+    setTitleDraft(chat.title || 'New chat');
+    setRenameError('');
+  }
+
+  async function saveRename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingChatId || savingRename) return;
+    const title = titleDraft.trim();
+    if (!title || title.length > 80) {
+      setRenameError('Title must be 1–80 characters.');
+      return;
+    }
+
+    setSavingRename(true);
+    setRenameError('');
+    try {
+      await onRenameChat(editingChatId, title);
+      setEditingChatId(null);
+    } catch (reason) {
+      setRenameError(reason instanceof Error ? reason.message : 'Unable to rename chat. Please try again.');
+    } finally {
+      setSavingRename(false);
+    }
+  }
 
   return (
     <>
@@ -48,11 +91,63 @@ export function ChatSidebar({ chats, chatId, userName, open, collapsed, onNewCha
         <nav aria-label="Chats" className="-mx-1 flex-1 space-y-1 overflow-y-auto px-1 pb-1">
           {visibleChats.map((chat) => {
             const active = chatId === chat.id;
+            const chatTitle = chat.title || 'New chat';
+            if (editingChatId === chat.id) {
+              return (
+                <form key={chat.id} onSubmit={saveRename} className="rounded-card bg-surface p-2">
+                  <label className="sr-only" htmlFor={`chat-title-${chat.id}`}>Chat title</label>
+                  <input
+                    id={`chat-title-${chat.id}`}
+                    autoFocus
+                    maxLength={80}
+                    value={titleDraft}
+                    onChange={(event) => {
+                      setTitleDraft(event.target.value);
+                      setRenameError('');
+                    }}
+                    aria-invalid={renameError ? true : undefined}
+                    aria-describedby={renameError ? `chat-title-error-${chat.id}` : undefined}
+                    className="h-10 w-full rounded-card bg-field px-3 text-sm"
+                  />
+                  {renameError && (
+                    <p id={`chat-title-error-${chat.id}`} role="alert" className="mt-1 px-2 text-xs text-danger">
+                      {renameError}
+                    </p>
+                  )}
+                  <div className="mt-2 flex justify-end gap-1">
+                    <button
+                      type="button"
+                      disabled={savingRename}
+                      onClick={() => setEditingChatId(null)}
+                      className="rounded-full px-3 py-1.5 text-xs text-muted hover:bg-hover"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingRename}
+                      className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-accent-text hover:bg-accent-hover disabled:opacity-60"
+                    >
+                      {savingRename ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+              );
+            }
             return (
-              <Link key={chat.id} to={`/chats/${chat.id}`} onClick={onClose} aria-current={active ? 'page' : undefined}
-                className={`block truncate rounded-full px-4 py-2.5 text-sm transition-colors ${active ? 'bg-surface font-medium text-text' : 'text-muted hover:bg-hover hover:text-text'}`}>
-                {chat.title || 'New chat'}
-              </Link>
+              <div key={chat.id} className="group flex items-center rounded-full hover:bg-hover">
+                <Link to={`/chats/${chat.id}`} onClick={onClose} aria-current={active ? 'page' : undefined}
+                  className={`min-w-0 flex-1 truncate rounded-full px-4 py-2.5 text-sm transition-colors ${active ? 'bg-surface font-medium text-text' : 'text-muted hover:text-text'}`}>
+                  {chatTitle}
+                </Link>
+                <IconButton
+                  label={`Rename ${chatTitle}`}
+                  onClick={() => startRename(chat)}
+                  className="mr-1 size-8 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                >
+                  <Icon name="edit" className="size-4" />
+                </IconButton>
+              </div>
             );
           })}
           {visibleChats.length === 0 && (

@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,6 +100,74 @@ describe('chat workspace', () => {
     expect(screen.getByText('No matching chats')).toBeInTheDocument();
   });
 
+  it('renames a chat and updates its sidebar title without reloading', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto' } },
+        });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Spring in Kyoto');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/conversation/chat-1',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('validates a blank title and displays rename request errors accessibly', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+        return Response.json({
+          success: false,
+          message: 'Unable to rename this chat',
+          error: { code: 'RENAME_FAILED', details: [] },
+        }, { status: 500 });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
+    await user.clear(titleInput);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Title must be 1–80 characters.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await user.type(titleInput, 'New title');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to rename this chat');
+    expect(screen.getByRole('textbox', { name: 'Chat title' })).toHaveValue('New title');
+  });
+
   it('puts a suggestion into the composer without sending it', async () => {
     const user = userEvent.setup();
     renderChat('/chats');
@@ -159,6 +227,107 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Pack a light jacket.')).toBeInTheDocument();
     expect(sent).toEqual([{ content: 'What should I pack?', conversationId: 'chat-1' }]);
     expect(screen.getAllByRole('link', { name: 'Trip to Kyoto' })).toHaveLength(1);
+  });
+
+  it('clears displayed messages while the newly selected chat is loading', async () => {
+    let resolveChatB!: (response: Response) => void;
+    const chatBResponse = new Promise<Response>((resolve) => { resolveChatB = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-a', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-2/messages') return chatBResponse;
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    expect(await screen.findByText('Kyoto is mild this weekend.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      '/api/conversation/chat-2/messages', expect.objectContaining({ credentials: 'include' }),
+    ));
+    expect(screen.queryByText('Kyoto is mild this weekend.')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveChatB(Response.json({
+        success: true,
+        data: { messages: [{ id: 'message-b', role: 'assistant', content: 'Team time zones message' }] },
+      }));
+    });
+    expect(await screen.findByText('Team time zones message')).toBeInTheDocument();
+  });
+
+  it('keeps the active chat messages when an older chat request resolves later', async () => {
+    let resolveChatA!: (response: Response) => void;
+    let resolveChatB!: (response: Response) => void;
+    const chatAResponse = new Promise<Response>((resolve) => { resolveChatA = resolve; });
+    const chatBResponse = new Promise<Response>((resolve) => { resolveChatB = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') return chatAResponse;
+      if (url === '/api/conversation/chat-2/messages') return chatBResponse;
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.click(await screen.findByRole('link', { name: 'Team time zones' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      '/api/conversation/chat-2/messages', expect.objectContaining({ credentials: 'include' }),
+    ));
+
+    await act(async () => {
+      resolveChatB(Response.json({
+        success: true,
+        data: { messages: [{ id: 'message-b', role: 'assistant', content: 'Chat B message' }] },
+      }));
+    });
+    expect(await screen.findByText('Chat B message')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveChatA(Response.json({
+        success: true,
+        data: { messages: [{ id: 'message-a', role: 'assistant', content: 'Late Chat A message' }] },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText('Late Chat A message')).not.toBeInTheDocument();
+    expect(screen.getByText('Chat B message')).toBeInTheDocument();
+  });
+
+  it('does not show an error from a chat that is no longer active', async () => {
+    let rejectChatA!: (reason: Error) => void;
+    let resolveChatB!: (response: Response) => void;
+    const chatAResponse = new Promise<Response>((_resolve, reject) => { rejectChatA = reject; });
+    const chatBResponse = new Promise<Response>((resolve) => { resolveChatB = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') return chatAResponse;
+      if (url === '/api/conversation/chat-2/messages') return chatBResponse;
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.click(await screen.findByRole('link', { name: 'Team time zones' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      '/api/conversation/chat-2/messages', expect.objectContaining({ credentials: 'include' }),
+    ));
+    await act(async () => {
+      resolveChatB(Response.json({ success: true, data: { messages: [] } }));
+    });
+
+    await act(async () => {
+      rejectChatA(new Error('Chat A failed to load'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('copies an assistant reply and confirms it', async () => {

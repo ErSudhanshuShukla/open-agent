@@ -18,6 +18,36 @@ describe('tool registry', () => {
     expect(tools).toEqual(Object.values(registeredTools));
   });
 
+  it('keeps index.tools.ts exports alphabetized', async () => {
+    const indexSource = await readFile(new URL('../tools/index.tools.ts', import.meta.url), 'utf8');
+    const names = Array.from(
+      indexSource.matchAll(/default as (\w+)/g),
+      (match) => match[0].slice('default as '.length),
+    );
+    const sortedNames = [...names].sort((a, b) => a.localeCompare(b));
+    const firstOutOfOrder = names.find((name, index) => name !== sortedNames[index]);
+
+    expect(
+      firstOutOfOrder,
+      firstOutOfOrder ? `Export "${firstOutOfOrder}" is out of order in index.tools.ts.` : undefined,
+    ).toBeUndefined();
+  });
+
+  it('includes an example in every tool field description', () => {
+    for (const registeredTool of tools) {
+      if (!(registeredTool.schema instanceof z.ZodObject)) {
+        continue;
+      }
+
+      for (const [fieldName, field] of Object.entries(registeredTool.schema.shape)) {
+        expect(
+          field.description ?? '',
+          `Tool "${registeredTool.name}" field "${fieldName}" must include an example.`,
+        ).toMatch(/(?:e\.g\.|for example|example:)\s*\S/i);
+      }
+    }
+  });
+
   it('rejects invalid names, short descriptions, and duplicates', () => {
     expect(() => validateTools([fakeTool('BadName', 'A sufficiently long description')])).toThrow(/snake_case/);
     expect(() => validateTools([fakeTool('valid_name', 'short')])).toThrow(/at least 20/);

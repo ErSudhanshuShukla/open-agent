@@ -45,6 +45,14 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation retrieved', { conversation });
   };
 
+  /** Renames a conversation owned by the signed-in user. */
+  rename: RequestHandler = async (req, res) => {
+    const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
+    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, 'Conversation renamed', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);

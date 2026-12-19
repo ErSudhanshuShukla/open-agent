@@ -127,6 +127,73 @@ describe('conversation API', () => {
     expect(await MessageModel.countDocuments({ content: 'Let me in' })).toBe(0);
   });
 
+  it('renames an owned conversation and returns the updated conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'rename@example.com');
+    const user = await UserModel.findOne({ email: 'rename@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ title: 'Weekend plans' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.conversation).toMatchObject({
+      id: chat._id.toString(),
+      title: 'Weekend plans',
+    });
+    expect((await ChatModel.findById(chat._id))?.title).toBe('Weekend plans');
+  });
+
+  it('rejects an empty or overlong conversation title', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'invalid-rename@example.com');
+    const user = await UserModel.findOne({ email: 'invalid-rename@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const empty = await request(app)
+      .patch(`/api/conversation/${chat._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ title: '   ' });
+    const tooLong = await request(app)
+      .patch(`/api/conversation/${chat._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ title: 'a'.repeat(81) });
+
+    expect(empty.status).toBe(400);
+    expect(empty.body.error.details).toContainEqual({
+      field: 'title',
+      message: 'Title must be 1–80 characters',
+    });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.details).toContainEqual({
+      field: 'title',
+      message: 'Title must be 1–80 characters',
+    });
+    expect((await ChatModel.findById(chat._id))?.title).toBe('New chat');
+  });
+
+  it('does not allow another user to rename a conversation', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'rename-owner@example.com');
+    const otherToken = await register(app, 'rename-other@example.com');
+    const user = await UserModel.findOne({ email: 'rename-owner@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ title: 'Not yours' });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toMatchObject({
+      success: false,
+      error: { code: 'CONVERSATION_NOT_FOUND' },
+    });
+    expect((await ChatModel.findById(chat._id))?.title).toBe('New chat');
+  });
+
   it('streams tool lifecycle events and persists tools used', async () => {
     const app = scriptedApp(
       [

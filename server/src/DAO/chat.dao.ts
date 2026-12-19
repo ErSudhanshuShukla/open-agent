@@ -22,6 +22,15 @@ export class ChatDAO {
     return ChatModel.findByIdAndUpdate(chatId, { $set: { title } }, { new: true }).exec();
   }
 
+  /** Updates a chat title only when it belongs to the supplied user. */
+  async updateTitleForUser(chatId: string, userId: string, title: string) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { title } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
   /** Updates the chat's most-recent activity timestamp. */
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
