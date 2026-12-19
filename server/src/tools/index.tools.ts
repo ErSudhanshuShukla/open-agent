@@ -10,4 +10,5 @@ export { default as publicHolidays } from './publicHolidays.js';
 export { default as safeJoke } from './safeJoke.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as weather } from './weather.js';
+export { default as wikipediaSummary } from './wikipediaSummary.js';
 export { default as youtubeTranscript } from './youtubeTranscript.js';
