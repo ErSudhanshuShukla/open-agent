@@ -138,6 +138,8 @@ export function ChatPage() {
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
     } else if (event.type === 'error') {
       setError(event.message);
+      setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      setActiveTools([]);
     }
   }
 
