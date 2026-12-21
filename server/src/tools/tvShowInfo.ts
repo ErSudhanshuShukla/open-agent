@@ -121,8 +121,7 @@ export default tool(
         }
 
         return lines.join('\n');
-    } 
-    ,{
+    } ,{
     name : 'tv_show_info',
     description : 'Gets basic information about a TV show including its premiere date, status, genres, network, rating, and a short summary. Use this tool when users ask about a TV show.',
     schema : z.object({
