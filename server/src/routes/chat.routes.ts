@@ -11,6 +11,10 @@ import {
 /** Creates the authenticated conversation route group. */
 export function createChatRouter(controller: ChatController): Router {
   const router = Router();
+  // Inputs per route (anything not listed is ignored; the owner always comes from the access token):
+  // POST /: body content, conversationId (optional). GET /: none.
+  // PATCH /:conversationId: param conversationId, body title.
+  // GET /:conversationId and GET /:conversationId/messages: param conversationId.
   router.use(requireAuth);
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.get('/', controller.list);
