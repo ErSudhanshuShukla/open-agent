@@ -1,10 +1,10 @@
 import { StrictMode } from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
-import { ChatPage } from './ChatPage.tsx';
+import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
 vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
@@ -43,7 +43,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
       </StrictMode>,
     );
     expect(await screen.findByText('Loaded message')).toBeInTheDocument();
-    expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'smooth' });
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'auto' });
     unmount();
   } finally {
     if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
@@ -563,5 +563,289 @@ describe('chat workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Copy message' }));
     await expect(navigator.clipboard.readText()).resolves.toBe('Kyoto is mild this weekend.');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  function setScrollMetrics(
+    element: HTMLElement,
+    metrics: { scrollHeight: number; clientHeight: number; scrollTop: number },
+  ) {
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: metrics.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, value: metrics.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, value: metrics.scrollTop });
+  }
+
+  function createControlledStream() {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        controller = ctrl;
+      },
+    });
+    return {
+      stream,
+      push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+      close: () => controller.close(),
+    };
+  }
+
+  function stubControlledConversation() {
+    const controlled = createControlledStream();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(controlled.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-2', role: 'assistant', content: 'Tokyo is 3 hours ahead.' }] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    return controlled;
+  }
+
+  it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 480 });
+    fireEvent.scroll(scrollContainer);
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Chunk one."}\n\n');
+    });
+    expect(await screen.findByText('Chunk one.')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Chunk one.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('does not auto-scroll when a streaming chunk arrives after the user scrolls up', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 100 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Streaming chunk."}\n\n');
+    });
+    expect(await screen.findByText('Streaming chunk.')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Streaming chunk.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('stops auto-scrolling when the user scrolls up by a small amount within 80 px of the bottom', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 490 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Small scroll up."}\n\n');
+    });
+    expect(await screen.findByText('Small scroll up.')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Small scroll up.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('resumes auto-scrolling when the user scrolls down to within 24 px of the bottom', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 100 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"First "}\n\n');
+    });
+    expect(await screen.findByText('First')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 476 });
+    fireEvent.scroll(scrollContainer);
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"second."}\n\n');
+    });
+    expect(await screen.findByText('First second.')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"First second.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('does not resume auto-scrolling when scrolling down while staying more than 24 px from the bottom', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 100 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 475 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Still paused."}\n\n');
+    });
+    expect(await screen.findByText('Still paused.')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Still paused.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('keeps auto-scrolling when scrollTop decreases but distance stays within 4 px', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 496 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Keep scrolling."}\n\n');
+    });
+    expect(await screen.findByText('Keep scrolling.')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Keep scrolling.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('scrolls to the bottom when sending a message while scrolled up', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 0 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Jump to bottom{Enter}');
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' }));
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Done.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('scrolls to the bottom when switching chats even if scrolled up', async () => {
+    stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 0 });
+    fireEvent.scroll(scrollContainer);
+    scrollIntoView.mockClear();
+
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+    expect(await screen.findByText('Tokyo is 3 hours ahead.')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+  });
+});
+
+describe('isNearBottom', () => {
+  it('returns true when at the bottom', () => {
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })).toBe(true);
+  });
+
+  it('returns true when within the threshold', () => {
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 476 })).toBe(true);
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 485 })).toBe(true);
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 420 }, 80)).toBe(true);
+  });
+
+  it('returns false when beyond the threshold', () => {
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 475 })).toBe(false);
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 0 })).toBe(false);
+  });
+
+  it('returns true when the distance is negative', () => {
+    expect(isNearBottom({ scrollHeight: 1000, clientHeight: 500, scrollTop: 520 })).toBe(true);
   });
 });
