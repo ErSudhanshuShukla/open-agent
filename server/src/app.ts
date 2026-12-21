@@ -1,7 +1,6 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
-import morgan from 'morgan';
 import { buildAgent } from './agent/agent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
@@ -10,6 +9,7 @@ import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { notFoundMiddleware } from './middleware/notFound.middleware.js';
+import { createRequestId } from './middleware/requestId.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
 import { sendSuccess } from './utils/apiResponse.js';
@@ -29,15 +29,10 @@ export function createApp(deps: {
   const app = express();
   const getAgent = lazy(() => (deps.buildAgent ?? buildAgent)());
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
+  app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
-  if (config.nodeEnv !== 'test') {
-    // The OAuth callback query contains a one-time authorization code.
-    app.use(morgan(config.nodeEnv === 'development' ? 'dev' : 'combined', {
-      skip: (req) => /^\/api\/auth\/google\/callback\/?$/i.test(req.path),
-    }));
-  }
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
   app.get('/api/health', (_req, res) => sendSuccess(res, 200, 'Service is healthy', { status: 'ok' }));
