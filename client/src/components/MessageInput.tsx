@@ -11,6 +11,8 @@ type Props = {
 
 export function MessageInput({ value, busy, inputRef, onChange, onSubmit }: Props) {
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Some browsers report the composition key as 229 at the IME boundary.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();

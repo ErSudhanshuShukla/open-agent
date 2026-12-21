@@ -1,12 +1,16 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 
+
 /** Title a chat keeps until its first message is named. */
+
 export const DEFAULT_CHAT_TITLE = 'New chat';
 
 interface ChatFields {
   userId: Types.ObjectId;
   title: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const chatSchema = new Schema<ChatFields>(

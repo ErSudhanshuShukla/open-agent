@@ -3,6 +3,7 @@ import { useAuth } from './auth/AuthContext.tsx';
 import { ChatPage } from './pages/ChatPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { RegisterPage } from './pages/RegisterPage.tsx';
+import NotFoundPage from './pages/NotFoundPage.tsx';
 
 function ProtectedChat() {
   const { user, loading } = useAuth();
@@ -18,7 +19,8 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/chats" element={<ProtectedChat />} />
         <Route path="/chats/:chatId" element={<ProtectedChat />} />
-        <Route path="*" element={<Navigate to="/chats" replace />} />
+        <Route path="/" element={<Navigate to="/chats" replace />} />
+        <Route path='*' element={<NotFoundPage/>}/>
       </Routes>
     </BrowserRouter>
   );

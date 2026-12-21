@@ -1,8 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
+import ReactMarkdown from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
+import type { ReactNode } from 'react';
+
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
@@ -57,7 +61,21 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
-      {message.content && <div className="whitespace-pre-wrap leading-8">{message.content}</div>}
+      {message.content && (
+        <div className="markdown-content leading-8">
+          <ReactMarkdown
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              pre: ({ children }) => (
+                <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
+              ),
+              img: () => null,
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
+        </div>
+      )}
       {!pending && message.content && <CopyButton text={message.content} />}
     </article>
   );
@@ -78,5 +96,37 @@ function CopyButton({ text }: { text: string }) {
     <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
+  );
+}
+
+function MarkdownCodeBlock({ children }: { children: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const codeRef = useRef<HTMLPreElement>(null);
+
+  async function copy() {
+    try {
+      const code = codeRef.current?.textContent ?? '';
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be blocked by the browser.
+    }
+  }
+
+  return (
+    <div className="relative my-4">
+      <IconButton
+        label={copied ? 'Copied' : 'Copy code'}
+        onClick={() => void copy()}
+        className="absolute right-2 top-2 size-8"
+      >
+        <Icon name={copied ? 'check' : 'copy'} />
+      </IconButton>
+
+      <pre ref={codeRef}>
+        {children}
+      </pre>
+    </div>
   );
 }

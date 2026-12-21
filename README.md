@@ -6,6 +6,8 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 
 1. Install Node.js 24 and Docker Compose.
 2. Copy `server/.env.example` to `server/.env`; set two distinct random JWT secrets of at least 32 characters and a Cohere API key. Google sign-in is optional; configure it below.
+
+   `CALENDARIFIC_API_KEY` is optional. It is only needed for the public holidays tool. The server starts without it, and that tool returns an error until the key is set (see `server/.env.example`).
 3. Run `docker compose up --build`.
 4. Open `http://localhost:5173`. Edits to `server/` and `client/` reload automatically.
 

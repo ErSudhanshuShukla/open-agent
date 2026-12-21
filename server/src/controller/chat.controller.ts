@@ -45,6 +45,14 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation retrieved', { conversation });
   };
 
+  /** Renames a conversation owned by the signed-in user. */
+  rename: RequestHandler = async (req, res) => {
+    const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
+    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, 'Conversation renamed', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
@@ -59,11 +67,18 @@ export class ChatController {
     const userId = req.userId!;
     // Build the agent first so a configuration error never leaves an empty conversation behind.
     const agent = this.getAgent();
-    const chat = conversationId ? await this.findOwned(conversationId, userId) : await this.chats.create(userId);
+    const chat = conversationId
+      ? await this.findOwned(conversationId, userId)
+      : await this.chats.create(userId);
     const chatId = chat._id.toString();
 
     await this.messages.create({ chatId, userId, role: 'user', content });
+
+    // Update chat activity as soon as the user's message is saved.
+    await this.chats.touch(chatId);
+
     const recentMessages = await this.messages.findRecentForChat(chatId, 20);
+
     const history = recentMessages.map((message) => ({
       role: message.role,
       content: message.content,
@@ -96,7 +111,6 @@ export class ChatController {
             content: event.text,
             toolsUsed: event.toolsUsed,
           });
-          await this.chats.touch(chatId);
           writeSseEvent(res, {
             type: 'done',
             messageId: assistantMessage._id.toString(),

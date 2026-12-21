@@ -15,9 +15,14 @@ export function AuthPage({ mode }: Props) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const googleResult = searchParams.get('google');
-  const googleError = googleResult === 'unavailable' ? 'Google sign-in is not configured.'
-    : googleResult === 'conflict' ? 'This email is already linked to a different Google account.'
-      : googleResult === 'failed' ? 'Google sign-in did not complete. Please try again.' : '';
+  const googleError =
+    googleResult === 'unavailable'
+      ? 'Google sign-in is not configured.'
+      : googleResult === 'conflict'
+        ? 'This email is already linked to a different Google account.'
+        : googleResult === 'failed'
+          ? 'Google sign-in did not complete. Please try again.'
+          : '';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,10 +30,15 @@ export function AuthPage({ mode }: Props) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
 
   function reportAuthError(reason: unknown) {
     if (reason instanceof ApiError && reason.errors.length > 0) {
-      setFieldErrors(Object.fromEntries(reason.errors.filter((item) => item.field).map((item) => [item.field!, item.message])));
+      setFieldErrors(
+        Object.fromEntries(
+          reason.errors.filter((item) => item.field).map((item) => [item.field!, item.message]),
+        ),
+      );
     } else {
       setError(reason instanceof ApiError ? reason.message : 'Unable to connect. Please try again.');
     }
@@ -63,51 +73,99 @@ export function AuthPage({ mode }: Props) {
     <div className="flex min-h-dvh flex-col bg-background">
       <header className="px-6 md:px-12">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between py-6">
-          <Link to="/login" className="font-display text-2xl tracking-tight">QuietChat</Link>
+          <Link to="/login" className="font-display text-2xl tracking-tight">
+            QuietChat
+          </Link>
           <ThemeToggle />
         </div>
       </header>
       <main className="flex flex-1 items-center justify-center px-6 pb-16 pt-4 md:px-12">
-        <section aria-labelledby="auth-title" className="w-full max-w-[440px] rounded-panel bg-surface px-7 py-10 sm:p-12">
+        <section
+          aria-labelledby="auth-title"
+          className="w-full max-w-[440px] rounded-panel bg-surface px-7 py-10 sm:p-12"
+        >
           <h1 id="auth-title" className="font-display text-[32px] leading-tight">
             {registerMode ? 'Create your account' : 'Welcome back'}
           </h1>
           <p className="mt-2 text-sm text-muted">
             {registerMode ? 'Start a thoughtful conversation.' : 'Sign in to continue your conversations.'}
           </p>
-          <a href="/api/auth/google"
-            className="mt-8 flex h-13 items-center justify-center gap-3 rounded-full bg-field font-medium transition-colors hover:bg-hover">
+          <a
+            href="/api/auth/google"
+            className="mt-8 flex h-13 items-center justify-center gap-3 rounded-full bg-field font-medium transition-colors hover:bg-hover"
+          >
             <img src={googleLogo} alt="" className="size-5" />
             Continue with Google
           </a>
           <p className="my-6 text-center text-sm text-muted">or</p>
           <form onSubmit={submit} className="space-y-5">
             {registerMode && (
-              <Field label="Name" error={fieldErrors.name} required minLength={1} maxLength={60} autoComplete="name"
-                placeholder="Your name" value={name} onChange={(event) => setName(event.target.value)} />
+              <Field
+                label="Name"
+                error={fieldErrors.name}
+                required
+                minLength={1}
+                maxLength={60}
+                autoComplete="name"
+                placeholder="Your name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
             )}
-            <Field label="Email" error={fieldErrors.email} required type="email" autoComplete="email"
-              placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} />
-            <Field label="Password" error={fieldErrors.password} hint={registerMode ? 'At least 8 characters' : undefined}
-              required type={showPassword ? 'text' : 'password'} minLength={registerMode ? 8 : 1}
-              maxLength={registerMode ? 72 : undefined} autoComplete={registerMode ? 'new-password' : 'current-password'}
-              placeholder={registerMode ? 'Create a password' : 'Your password'} value={password}
+            <Field
+              label="Email"
+              error={fieldErrors.email}
+              required
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+            <Field
+              label="Password"
+              error={fieldErrors.password}
+              hint={registerMode ? 'At least 8 characters' : undefined}
+              required
+              type={showPassword ? 'text' : 'password'}
+              minLength={registerMode ? 8 : 1}
+              maxLength={registerMode ? 72 : undefined}
+              autoComplete={registerMode ? 'new-password' : 'current-password'}
+              placeholder={registerMode ? 'Create a password' : 'Your password'}
+              value={password}
               onChange={(event) => setPassword(event.target.value)}
+              warning={capsLockOn ? 'Caps Lock is on' : undefined}
+              onKeyDown={(event) => setCapsLockOn(event.getModifierState('CapsLock'))}
+              onKeyUp={(event) => setCapsLockOn(event.getModifierState('CapsLock'))}
+              onBlur={() => setCapsLockOn(false)}
               trailing={
-                <IconButton label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((shown) => !shown)}
-                  className="focus-visible:-outline-offset-2">
+                <IconButton
+                  label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword((shown) => !shown)}
+                  className="focus-visible:-outline-offset-2"
+                >
                   <Icon name={showPassword ? 'eye-off' : 'eye'} />
                 </IconButton>
-              } />
-            {(error || googleError) && <p role="alert" className="text-sm text-danger">{error || googleError}</p>}
-            <button disabled={busy}
-              className="h-13 w-full rounded-full bg-accent font-medium text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-60">
+              }
+            />
+            {(error || googleError) && (
+              <p role="alert" className="text-sm text-danger">
+                {error || googleError}
+              </p>
+            )}
+            <button
+              disabled={busy}
+              className="h-13 w-full rounded-full bg-accent font-medium text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-60"
+            >
               {busy ? 'Please wait…' : registerMode ? 'Create account' : 'Sign in'}
             </button>
           </form>
           <p className="mt-8 text-center text-sm text-muted">
             {registerMode ? 'Already have an account? ' : 'New to QuietChat? '}
-            <Link className="font-medium text-accent hover:underline" to={registerMode ? '/login' : '/register'}>
+            <Link
+              className="font-medium text-accent hover:underline"
+              to={registerMode ? '/login' : '/register'}
+            >
               {registerMode ? 'Sign in' : 'Create an account'}
             </Link>
           </p>
@@ -117,21 +175,44 @@ export function AuthPage({ mode }: Props) {
   );
 }
 
-type FieldProps = ComponentProps<'input'> & { label: string; error?: string; hint?: string; trailing?: ReactNode };
+type FieldProps = ComponentProps<'input'> & {
+  label: string;
+  error?: string;
+  hint?: string;
+  warning?: string;
+  trailing?: ReactNode;
+};
 
-function Field({ label, error, hint, trailing, ...input }: FieldProps) {
+function Field({ label, error, hint, warning, trailing, ...input }: FieldProps) {
   const id = useId();
   const note = error || hint;
+  const describedBy =
+    [note ? `${id}-note` : '', warning ? `${id}-warning` : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div>
-      <label htmlFor={id} className="mb-2 block text-[13px] font-medium text-muted">{label}</label>
+      <label htmlFor={id} className="mb-2 block text-[13px] font-medium text-muted">
+        {label}
+      </label>
       <div className="relative">
-        <input id={id} aria-invalid={error ? true : undefined} aria-describedby={note ? `${id}-note` : undefined}
+        <input
+          id={id}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
           className={`h-14 w-full rounded-card border-0 bg-field px-4 text-text placeholder:text-muted ${trailing ? 'pr-14' : ''}`}
-          {...input} />
+          {...input}
+        />
         {trailing && <div className="absolute inset-y-0 right-2 flex items-center">{trailing}</div>}
       </div>
-      {note && <p id={`${id}-note`} className={`mt-2 text-xs ${error ? 'text-danger' : 'text-muted'}`}>{note}</p>}
+      {note && (
+        <p id={`${id}-note`} className={`mt-2 text-xs ${error ? 'text-danger' : 'text-muted'}`}>
+          {note}
+        </p>
+      )}
+      {warning && (
+        <p id={`${id}-warning`} aria-live="polite" className="mt-2 text-xs text-muted">
+          {warning}
+        </p>
+      )}
     </div>
   );
 }
