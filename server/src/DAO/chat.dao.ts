@@ -40,6 +40,31 @@ export class ChatDAO {
     ).exec();
   }
 
+  /**
+   * Saves a summary only if the chat's checkpoint is still the one the summary was built from,
+   * so an older concurrent job cannot overwrite a newer one. Returns whether it was saved.
+   */
+  async saveSummary(
+    chatId: string,
+    input: { summary: string; throughMessageId: string; throughCreatedAt: Date },
+    expectedThroughMessageId: string | null,
+  ): Promise<boolean> {
+    const result = await ChatModel.updateOne(
+      // Matching null also matches a chat that has no checkpoint yet.
+      { _id: chatId, summaryThroughMessageId: expectedThroughMessageId },
+      {
+        $set: {
+          summary: input.summary,
+          summaryThroughMessageId: input.throughMessageId,
+          summaryThroughCreatedAt: input.throughCreatedAt,
+        },
+      },
+      // A summary update must not move the chat to the top of the list.
+      { runValidators: true, timestamps: false },
+    ).exec();
+    return result.modifiedCount === 1;
+  }
+
   /** Updates the chat's most-recent activity timestamp. */
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();

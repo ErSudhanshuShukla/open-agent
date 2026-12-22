@@ -1,7 +1,6 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 
-
 /** Title a chat keeps until its first message is named. */
 
 export const DEFAULT_CHAT_TITLE = 'New chat';
@@ -9,6 +8,10 @@ export const DEFAULT_CHAT_TITLE = 'New chat';
 interface ChatFields {
   userId: Types.ObjectId;
   title: string;
+  /** Running summary of older messages, and the last message it covers. */
+  summary?: string;
+  summaryThroughMessageId?: Types.ObjectId;
+  summaryThroughCreatedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -17,13 +20,17 @@ const chatSchema = new Schema<ChatFields>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, default: DEFAULT_CHAT_TITLE, maxlength: 80 },
+    summary: { type: String, maxlength: 1500 },
+    summaryThroughMessageId: { type: Schema.Types.ObjectId, ref: 'Message' },
+    summaryThroughCreatedAt: { type: Date },
   },
   {
     timestamps: true,
     toJSON: {
       transform: (_doc, record) => {
-        const { _id, __v, ...data } = record;
-        void __v;
+        // The summary is internal model context, so it is not sent to clients.
+        const { _id, __v, summary, summaryThroughMessageId, summaryThroughCreatedAt, ...data } = record;
+        void [__v, summary, summaryThroughMessageId, summaryThroughCreatedAt];
         return { ...data, id: _id.toString() };
       },
     },

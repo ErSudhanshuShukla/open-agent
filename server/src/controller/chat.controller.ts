@@ -6,6 +6,13 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import {
+  checkpointOf,
+  PROMPT_MESSAGE_LIMIT,
+  refreshChatSummary,
+  withSummaryContext,
+} from '../agent/summaryAgent.js';
+import type { SummaryAgent } from '../agent/summaryAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -16,6 +23,7 @@ import { startSsePing, writeSseEvent } from '../utils/sse.js';
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = () => Agent;
 type TitleAgentGetter = () => TitleAgent;
+type SummaryAgentGetter = () => SummaryAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
 
@@ -28,9 +36,13 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
+    private readonly getSummaryAgent: SummaryAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
   ) {}
+
+  /** Chats with a summary update running, so one chat never runs two at once. */
+  private readonly summarizing = new Set<string>();
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -77,12 +89,21 @@ export class ChatController {
     // Update chat activity as soon as the user's message is saved.
     await this.chats.touch(chatId);
 
-    const recentMessages = await this.messages.findRecentForChat(chatId, 20);
+    // The newest messages after the summary's checkpoint, so nothing falls between the summary and the window.
+    const recentMessages = await this.messages.findRecentForChat(
+      chatId,
+      PROMPT_MESSAGE_LIMIT,
+      checkpointOf(chat),
+    );
 
-    const history = recentMessages.map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
+    const history = withSummaryContext(
+      recentMessages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+      chat.summary,
+    );
+
     // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
 
@@ -122,6 +143,7 @@ export class ChatController {
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
           });
+          this.startSummaryUpdate(chatId, userId);
           break;
         }
         writeSseEvent(res, event);
@@ -142,6 +164,28 @@ export class ChatController {
       if (isOpen(res)) res.end();
     }
   };
+
+  /** Starts a summary update in the background after the reply is saved; the reply never waits for it. */
+  private startSummaryUpdate(chatId: string, userId: string): void {
+    if (this.summarizing.has(chatId)) return;
+    this.summarizing.add(chatId);
+    void (async () => {
+      try {
+        await refreshChatSummary({
+          chats: this.chats,
+          messages: this.messages,
+          agent: this.getSummaryAgent(),
+          chatId,
+          userId,
+        });
+      } catch {
+        // Building the agent can fail (for example without an API key); the previous summary stays.
+        console.error('Chat summary update failed; keeping the previous summary.');
+      } finally {
+        this.summarizing.delete(chatId);
+      }
+    })();
+  }
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
@@ -175,7 +219,7 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
       return updatedChat?.title;
     } catch (error) {
       console.error(error);
