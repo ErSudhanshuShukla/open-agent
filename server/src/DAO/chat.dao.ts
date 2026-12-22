@@ -3,8 +3,8 @@ import { ChatModel } from '../models/chat.model.js';
 /** Provides chat persistence scoped to its owner. */
 export class ChatDAO {
   /** Creates an untitled chat for its owner. */
-  async create(userId: string) {
-    return ChatModel.create({ userId });
+  async create(userId: string, disabledTools: readonly string[] = []) {
+    return ChatModel.create({ userId, disabledTools: [...disabledTools] });
   }
 
   /** Lists a user's newest chats first, capped at fifty. */
@@ -27,6 +27,15 @@ export class ChatDAO {
     return ChatModel.findOneAndUpdate(
       { _id: chatId, userId },
       { $set: { title } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Updates tool settings only for the conversation's owner. */
+  async updateToolsForUser(chatId: string, userId: string, disabledTools: readonly string[]) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { disabledTools: [...disabledTools] } },
       { new: true, runValidators: true },
     ).exec();
   }

@@ -1,7 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { buildAgent, MAX_TOOL_CALLS_PER_REPLY } from './agent.js';
 import { ScriptedModel } from '../test/scriptedModel.js';
+import { tools } from './toolRegistry.js';
+
+it('passes only enabled tools to each model without changing the registry', async () => {
+  const first = new ScriptedModel([new AIMessage('First answer')]);
+  const second = new ScriptedModel([new AIMessage('Second answer')]);
+  const firstBind = vi.spyOn(first, 'bindTools');
+  const secondBind = vi.spyOn(second, 'bindTools');
+  await buildAgent(first, ['calculator']).invoke({ messages: [new HumanMessage('Hello')] });
+  await buildAgent(second, ['current_time']).invoke({ messages: [new HumanMessage('Hello')] });
+
+  const names = (spy: typeof firstBind) =>
+    (spy.mock.calls[0] as unknown as [Array<{ name: string }>])[0].map((tool) => tool.name);
+  expect(names(firstBind)).not.toContain('calculator');
+  expect(names(firstBind)).toContain('current_time');
+  expect(names(secondBind)).toContain('calculator');
+  expect(names(secondBind)).not.toContain('current_time');
+  expect(tools.map((tool) => tool.name)).toContain('calculator');
+});
 
 function calculatorCalls(index: number, count: number) {
   return new AIMessage({

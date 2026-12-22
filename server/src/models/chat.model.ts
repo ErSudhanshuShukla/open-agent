@@ -12,6 +12,7 @@ interface ChatFields {
   summary?: string;
   summaryThroughMessageId?: Types.ObjectId;
   summaryThroughCreatedAt?: Date;
+  disabledTools: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -23,6 +24,7 @@ const chatSchema = new Schema<ChatFields>(
     summary: { type: String, maxlength: 1500 },
     summaryThroughMessageId: { type: Schema.Types.ObjectId, ref: 'Message' },
     summaryThroughCreatedAt: { type: Date },
+    disabledTools: { type: [String], default: [] },
   },
   {
     timestamps: true,

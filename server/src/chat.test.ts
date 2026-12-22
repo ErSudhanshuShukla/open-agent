@@ -16,7 +16,7 @@ let mongo: MongoMemoryServer;
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
   return createApp({
-    buildAgent: () => buildAgent(new ScriptedModel(replies)),
+    buildAgent: (_model, disabledTools) => buildAgent(new ScriptedModel(replies), disabledTools),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
   });
 }
@@ -48,6 +48,58 @@ describe('conversation API', () => {
   afterAll(async () => {
     await mongoose.disconnect();
     await mongo.stop();
+  });
+
+  it('saves initial tool settings and uses the saved settings on later replies', async () => {
+    const settings: string[][] = [];
+    const app = createApp({
+      buildAgent: (_model, disabledTools = []) => {
+        settings.push([...disabledTools]);
+        return buildAgent(new ScriptedModel(Array.from({ length: 4 }, () => new AIMessage('Hello'))), disabledTools);
+      },
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
+    });
+    const token = await register(app, 'tool-settings@example.com');
+    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hi', disabledTools: ['calculator'] });
+    const chatId = conversationIdFrom(first.text);
+    expect(first.status).toBe(200);
+    expect((await ChatModel.findById(chatId))?.disabledTools).toEqual(['calculator']);
+    const other = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Another chat' });
+    const otherChatId = conversationIdFrom(other.text);
+    expect((await ChatModel.findById(otherChatId))?.disabledTools).toEqual([]);
+
+    const updated = await request(app).patch(`/api/conversation/${chatId}/tools`)
+      .set('Authorization', `Bearer ${token}`).send({ disabledTools: ['current_time'] });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.conversation.disabledTools).toEqual(['current_time']);
+    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Again', conversationId: chatId });
+    const continuedOther = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Continue', conversationId: otherChatId });
+    expect(second.text).toContain('event: done');
+    expect(continuedOther.text).toContain('event: done');
+    // The all-enabled agent is cached and reused for the second chat.
+    expect(settings).toEqual([['calculator'], [], ['current_time']]);
+  });
+
+  it('rejects unknown tool names and prevents changes to another user’s chat', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'tools-owner@example.com');
+    const otherToken = await register(app, 'tools-other@example.com');
+    const owner = await UserModel.findOne({ email: 'tools-owner@example.com' });
+    const chat = await ChatModel.create({ userId: owner?._id });
+    const invalid = await request(app).patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['unknown_tool'] });
+    const forbidden = await request(app).patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['calculator'] });
+    const invalidStart = await request(app).post('/api/conversation')
+      .set('Authorization', `Bearer ${otherToken}`).send({ content: 'Hi', disabledTools: ['unknown_tool'] });
+    expect(invalid.status).toBe(400);
+    expect(invalidStart.status).toBe(400);
+    expect(forbidden.status).toBe(404);
+    expect((await ChatModel.findById(chat._id))?.disabledTools).toEqual([]);
   });
 
   it('starts a conversation, streams the reply, saves both messages, and saves the AI title', async () => {
