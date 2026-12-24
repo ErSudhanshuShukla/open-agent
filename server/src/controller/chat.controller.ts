@@ -8,7 +8,10 @@ import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
 import {
   checkpointOf,
+  fitHistoryToTokenBudget,
+  MAX_CONCURRENT_SUMMARIES,
   PROMPT_MESSAGE_LIMIT,
+  PROMPT_TOKEN_BUDGET,
   refreshChatSummary,
   withSummaryContext,
 } from '../agent/summaryAgent.js';
@@ -39,10 +42,11 @@ export class ChatController {
     private readonly getSummaryAgent: SummaryAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
+    private readonly maxConcurrentSummaries = MAX_CONCURRENT_SUMMARIES,
   ) {}
 
-  /** Chats with a summary update running, so one chat never runs two at once. */
-  private readonly summarizing = new Set<string>();
+  /** Global count of summary jobs currently running on this server instance. */
+  private activeSummaries = 0;
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -104,20 +108,29 @@ export class ChatController {
     // Update chat activity as soon as the user's message is saved.
     await this.chats.touch(chatId);
 
-    // The newest messages after the summary's checkpoint, so nothing falls between the summary and the window.
+    // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
+    // If the backlog exceeds either bound, disclose the omitted count explicitly in the prompt.
+    const checkpoint = checkpointOf(chat);
     const recentMessages = await this.messages.findRecentForChat(
       chatId,
       PROMPT_MESSAGE_LIMIT,
-      checkpointOf(chat),
+      checkpoint,
     );
-
-    const history = withSummaryContext(
+    const omittedByLimit =
+      recentMessages.length === PROMPT_MESSAGE_LIMIT
+        ? Math.max(0, (await this.messages.countAfter(chatId, checkpoint)) - recentMessages.length)
+        : 0;
+    const budgeted = fitHistoryToTokenBudget(
       recentMessages.map((message) => ({
         role: message.role,
         content: message.content,
       })),
-      chat.summary,
+      PROMPT_TOKEN_BUDGET,
     );
+
+    const history = withSummaryContext(budgeted.messages, chat.summary, {
+      omittedCount: omittedByLimit + budgeted.omittedCount,
+    });
 
     // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
@@ -180,10 +193,13 @@ export class ChatController {
     }
   };
 
-  /** Starts a summary update in the background after the reply is saved; the reply never waits for it. */
+  /**
+   * Starts a summary update in the background after the reply is saved; the reply never waits for it.
+   * Global concurrency is bounded per process, and cross-instance deduplication uses a durable MongoDB lease.
+   */
   private startSummaryUpdate(chatId: string, userId: string): void {
-    if (this.summarizing.has(chatId)) return;
-    this.summarizing.add(chatId);
+    if (this.activeSummaries >= this.maxConcurrentSummaries) return;
+    this.activeSummaries += 1;
     void (async () => {
       try {
         await refreshChatSummary({
@@ -197,7 +213,7 @@ export class ChatController {
         // Building the agent can fail (for example without an API key); the previous summary stays.
         console.error('Chat summary update failed; keeping the previous summary.');
       } finally {
-        this.summarizing.delete(chatId);
+        this.activeSummaries -= 1;
       }
     })();
   }

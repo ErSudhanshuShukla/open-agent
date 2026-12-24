@@ -1,6 +1,10 @@
 import { MessageModel, type TokenUsage } from '../models/message.model.js';
 
-/** The last message a summary covers; messages are ordered by creation time, then id. */
+/**
+ * The last message a summary covers. Messages are ordered by creation time, then `_id` as a
+ * deterministic tie-breaker for same-millisecond timestamps (note: ObjectId order is not a
+ * global insertion sequence across replicas).
+ */
 export interface MessageCheckpoint {
   id: string;
   createdAt: Date;

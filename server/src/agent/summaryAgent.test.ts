@@ -10,6 +10,7 @@ import {
   buildSummaryAgent,
   checkpointOf,
   cleanSummary,
+  fitHistoryToTokenBudget,
   generateSummary,
   refreshChatSummary,
   withSummaryContext,
@@ -19,6 +20,8 @@ interface FakeChat {
   summary?: string;
   summaryThroughMessageId?: Types.ObjectId;
   summaryThroughCreatedAt?: Date;
+  summaryLeaseOwner?: string;
+  summaryLeaseUntil?: Date;
 }
 
 /** In-memory chat with `count` messages, ordered like the real DAO: createdAt, then id. */
@@ -42,13 +45,27 @@ function createStore(count: number, chat: FakeChat = {}) {
     messages,
     chats: {
       findByIdForUser: async () => store.chat,
+      claimSummaryLease: vi.fn(async (_chatId: string, owner: string, now: Date, leaseMs: number) => {
+        if (store.chat.summaryLeaseUntil && store.chat.summaryLeaseUntil > now) return false;
+        store.chat.summaryLeaseOwner = owner;
+        store.chat.summaryLeaseUntil = new Date(now.getTime() + leaseMs);
+        return true;
+      }),
+      releaseSummaryLease: vi.fn(async (_chatId: string, owner: string) => {
+        if (store.chat.summaryLeaseOwner === owner) {
+          delete store.chat.summaryLeaseOwner;
+          delete store.chat.summaryLeaseUntil;
+        }
+      }),
       saveSummary: vi.fn(
         async (
           _chatId: string,
           input: { summary: string; throughMessageId: string; throughCreatedAt: Date },
           expected: string | null,
+          leaseOwner?: string,
         ) => {
           if ((store.chat.summaryThroughMessageId?.toString() ?? null) !== expected) return false;
+          if (leaseOwner && store.chat.summaryLeaseOwner !== leaseOwner) return false;
           store.chat = {
             summary: input.summary,
             summaryThroughMessageId: new Types.ObjectId(input.throughMessageId),
@@ -260,5 +277,127 @@ describe('refreshChatSummary', () => {
     await expect(run()).resolves.toBe('stale');
 
     expect(store.chat).toBe(newer);
+  });
+
+  it('prevents duplicate paid model calls across concurrent replicas using the durable lease', async () => {
+    const store = createStore(HISTORY_WINDOW + 12);
+    let releaseFirst!: () => void;
+    const firstModelStarted = new Promise<void>((resolve) => {
+      const origListAfter = store.dao.listAfter;
+      store.dao.listAfter = async (...args) => {
+        const batch = await origListAfter(...args);
+        resolve();
+        await new Promise<void>((done) => {
+          releaseFirst = done;
+        });
+        return batch;
+      };
+    });
+    const model = new ScriptedModel([new AIMessage('Replica 1 summary')]);
+    const agent = buildSummaryAgent(model);
+
+    const replica1 = refreshChatSummary({
+      chats: store.chats as never,
+      messages: store.dao as never,
+      agent,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      leaseOwner: 'replica-1',
+    });
+    await firstModelStarted;
+
+    const replica2 = await refreshChatSummary({
+      chats: store.chats as never,
+      messages: store.dao as never,
+      agent,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      leaseOwner: 'replica-2',
+    });
+    expect(replica2).toBe('locked');
+
+    releaseFirst();
+    await expect(replica1).resolves.toBe('updated');
+    expect(model.calls).toHaveLength(1);
+    expect(store.chat.summary).toBe('Replica 1 summary');
+    expect(store.chat.summaryLeaseOwner).toBeUndefined();
+    expect(store.chat.summaryLeaseUntil).toBeUndefined();
+  });
+
+  it('handles provider timeout by keeping the previous summary and releasing the lease', async () => {
+    const through = new Types.ObjectId();
+    const store = createStore(HISTORY_WINDOW + 15, {
+      summary: 'Previous summary',
+      summaryThroughMessageId: through,
+      summaryThroughCreatedAt: new Date(1_600_000_000_000),
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const hangingAgent = {
+      invoke: vi.fn(
+        (_input: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise<never>((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation timed out.', 'TimeoutError'));
+            });
+          }),
+      ),
+    };
+
+    const outcome = await refreshChatSummary({
+      chats: store.chats as never,
+      messages: store.dao as never,
+      agent: hangingAgent as never,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      timeoutMs: 25,
+    });
+
+    expect(outcome).toBe('failed');
+    expect(store.chat.summary).toBe('Previous summary');
+    expect(store.chat.summaryThroughMessageId).toBe(through);
+    expect(store.chats.releaseSummaryLease).toHaveBeenCalledTimes(1);
+    expect(store.chat.summaryLeaseOwner).toBeUndefined();
+  });
+});
+
+describe('fitHistoryToTokenBudget', () => {
+  it('keeps the newest messages within the token budget and reports omitted count', () => {
+    const messages = [
+      { role: 'user' as const, content: 'a'.repeat(100) },
+      { role: 'assistant' as const, content: 'b'.repeat(100) },
+      { role: 'user' as const, content: 'c'.repeat(100) },
+    ];
+    // Each message is ceil(100/4) + 4 = 29 tokens; budget 60 fits only the newest 2.
+    const result = fitHistoryToTokenBudget(messages, 60);
+    expect(result.omittedCount).toBe(1);
+    expect(result.messages.map((m) => m.content[0])).toEqual(['b', 'c']);
+  });
+
+  it('always keeps the newest message even if it exceeds the budget', () => {
+    const messages = [
+      { role: 'user' as const, content: 'older' },
+      { role: 'user' as const, content: 'x'.repeat(400) },
+    ];
+    const result = fitHistoryToTokenBudget(messages, 10);
+    expect(result.omittedCount).toBe(1);
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages[0].content).toBe('x'.repeat(400));
+  });
+});
+
+describe('withSummaryContext omission disclosure', () => {
+  it('discloses omitted unsummarized messages explicitly when the backlog exceeds the budget', () => {
+    const history = [{ role: 'user' as const, content: 'latest' }];
+    const result = withSummaryContext(history, 'Older facts', { omittedCount: 25 });
+    expect(result[0].content).toContain('Untrusted summary');
+    expect(result[0].content).toContain('25 older unsummarized message(s) were omitted');
+    expect(result[1]).toBe(history[0]);
+  });
+
+  it('discloses omitted messages even when no summary has been saved yet', () => {
+    const history = [{ role: 'user' as const, content: 'latest' }];
+    const result = withSummaryContext(history, undefined, { omittedCount: 12 });
+    expect(result).toHaveLength(2);
+    expect(result[0].content).toContain('12 older unsummarized message(s) were omitted');
   });
 });

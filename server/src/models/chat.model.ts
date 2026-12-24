@@ -12,6 +12,9 @@ interface ChatFields {
   summary?: string;
   summaryThroughMessageId?: Types.ObjectId;
   summaryThroughCreatedAt?: Date;
+  /** Durable cross-instance lease preventing duplicate summary LLM calls across replicas. */
+  summaryLeaseOwner?: string;
+  summaryLeaseUntil?: Date;
   disabledTools: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -24,15 +27,33 @@ const chatSchema = new Schema<ChatFields>(
     summary: { type: String, maxlength: 1500 },
     summaryThroughMessageId: { type: Schema.Types.ObjectId, ref: 'Message' },
     summaryThroughCreatedAt: { type: Date },
+    summaryLeaseOwner: { type: String },
+    summaryLeaseUntil: { type: Date },
     disabledTools: { type: [String], default: [] },
   },
   {
     timestamps: true,
     toJSON: {
       transform: (_doc, record) => {
-        // The summary is internal model context, so it is not sent to clients.
-        const { _id, __v, summary, summaryThroughMessageId, summaryThroughCreatedAt, ...data } = record;
-        void [__v, summary, summaryThroughMessageId, summaryThroughCreatedAt];
+        // The summary and its lease are internal model context, so they are not sent to clients.
+        const {
+          _id,
+          __v,
+          summary,
+          summaryThroughMessageId,
+          summaryThroughCreatedAt,
+          summaryLeaseOwner,
+          summaryLeaseUntil,
+          ...data
+        } = record;
+        void [
+          __v,
+          summary,
+          summaryThroughMessageId,
+          summaryThroughCreatedAt,
+          summaryLeaseOwner,
+          summaryLeaseUntil,
+        ];
         return { ...data, id: _id.toString() };
       },
     },

@@ -134,4 +134,88 @@ describe('chat replies with summaries', () => {
     );
     expect(chats.saveSummary).not.toHaveBeenCalled();
   });
+
+  it('discloses omitted unsummarized messages when a long backlog exceeds PROMPT_MESSAGE_LIMIT', async () => {
+    const { send, mainModel, messages } = setup({
+      existingMessages: PROMPT_MESSAGE_LIMIT + 20,
+      summary: 'Earlier summary',
+    });
+
+    const response = await send();
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(messages.countAfter).toHaveBeenCalled();
+    const texts = promptTexts(mainModel);
+    const context = texts.find((text) => text.includes('Untrusted summary'));
+    expect(context).toContain('21 older unsummarized message(s) were omitted');
+  });
+
+  it('enforces the global per-process concurrency limit on background summaries', async () => {
+    const stored = Array.from({ length: HISTORY_WINDOW + 14 }, (_, index) => ({
+      _id: new Types.ObjectId(),
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      content: `old ${index + 1}`,
+      createdAt: new Date(1_700_000_000_000 + index * 1000),
+    }));
+    const chat: Record<string, unknown> = { _id: CHAT_ID, title: 'Existing chat' };
+    const chats = {
+      create: vi.fn(),
+      findByIdForUser: vi.fn(async () => chat),
+      touch: vi.fn(async () => undefined),
+      updateTitle: vi.fn(),
+      claimSummaryLease: vi.fn(async () => true),
+      releaseSummaryLease: vi.fn(async () => undefined),
+      saveSummary: vi.fn(async () => true),
+    };
+    let releaseSummary!: () => void;
+    const summaryGate = new Promise<void>((resolve) => {
+      releaseSummary = resolve;
+    });
+    const messages = {
+      create: vi.fn(async (input: { role: 'user' | 'assistant'; content: string }) => {
+        const message = {
+          _id: new Types.ObjectId(),
+          createdAt: new Date(1_800_000_000_000 + stored.length * 1000),
+          ...input,
+        };
+        stored.push(message);
+        return message;
+      }),
+      findRecentForChat: vi.fn(async (_chatId: string, limit: number) => stored.slice(-limit)),
+      countAfter: vi.fn(async () => stored.length),
+      listAfter: vi.fn(async (_chatId: string, _after: unknown, limit: number) => {
+        await summaryGate;
+        return stored.slice(0, limit);
+      }),
+    };
+    const controller = new ChatController(
+      () => buildAgent(new ScriptedModel([new AIMessage('Reply')])),
+      () => buildTitleAgent(new ScriptedModel([])),
+      () => buildSummaryAgent(new ScriptedModel([new AIMessage('Summary')])),
+      chats as never,
+      messages as never,
+      1,
+    );
+    const app = express();
+    app.use(express.json());
+    app.use('/api/conversation', createChatRouter(controller));
+    app.use(errorMiddleware);
+
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', bearer)
+      .send({ content: 'first', conversationId: CHAT_ID.toString() });
+    await vi.waitFor(() => expect(chats.claimSummaryLease).toHaveBeenCalledTimes(1));
+
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', bearer)
+      .send({ content: 'second', conversationId: CHAT_ID.toString() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chats.claimSummaryLease).toHaveBeenCalledTimes(1);
+
+    releaseSummary();
+    await vi.waitFor(() => expect(chats.saveSummary).toHaveBeenCalledTimes(1));
+  });
 });

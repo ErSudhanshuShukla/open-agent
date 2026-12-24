@@ -50,23 +50,62 @@ export class ChatDAO {
   }
 
   /**
-   * Saves a summary only if the chat's checkpoint is still the one the summary was built from,
-   * so an older concurrent job cannot overwrite a newer one. Returns whether it was saved.
+   * Atomically claims a time-bounded summary lease for this chat so only one replica runs a paid
+   * summary call at a time. Returns true if the caller acquired the lease.
+   */
+  async claimSummaryLease(chatId: string, owner: string, now: Date, leaseMs: number): Promise<boolean> {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const result = await ChatModel.updateOne(
+      {
+        _id: chatId,
+        $or: [
+          { summaryLeaseUntil: { $exists: false } },
+          { summaryLeaseUntil: null },
+          { summaryLeaseUntil: { $lte: now } },
+        ],
+      },
+      { $set: { summaryLeaseOwner: owner, summaryLeaseUntil: leaseUntil } },
+      // Claiming a lease must not move the chat to the top of the list.
+      { timestamps: false },
+    ).exec();
+    return result.modifiedCount === 1;
+  }
+
+  /** Releases a summary lease only if the caller still owns it. */
+  async releaseSummaryLease(chatId: string, owner: string): Promise<void> {
+    await ChatModel.updateOne(
+      { _id: chatId, summaryLeaseOwner: owner },
+      { $unset: { summaryLeaseOwner: '', summaryLeaseUntil: '' } },
+      { timestamps: false },
+    ).exec();
+  }
+
+  /**
+   * Saves a summary only if the chat's checkpoint is still the one the summary was built from
+   * (and, when supplied, the caller still holds the summary lease), so an older concurrent job
+   * cannot overwrite a newer one. Returns whether it was saved.
    */
   async saveSummary(
     chatId: string,
     input: { summary: string; throughMessageId: string; throughCreatedAt: Date },
     expectedThroughMessageId: string | null,
+    leaseOwner?: string,
   ): Promise<boolean> {
-    const result = await ChatModel.updateOne(
+    const filter: Record<string, unknown> = {
       // Matching null also matches a chat that has no checkpoint yet.
-      { _id: chatId, summaryThroughMessageId: expectedThroughMessageId },
+      _id: chatId,
+      summaryThroughMessageId: expectedThroughMessageId,
+    };
+    if (leaseOwner) filter.summaryLeaseOwner = leaseOwner;
+    const result = await ChatModel.updateOne(
+      filter,
       {
         $set: {
           summary: input.summary,
           summaryThroughMessageId: input.throughMessageId,
           summaryThroughCreatedAt: input.throughCreatedAt,
         },
+        $unset: { summaryLeaseOwner: '', summaryLeaseUntil: '' },
       },
       // A summary update must not move the chat to the top of the list.
       { runValidators: true, timestamps: false },
