@@ -10,7 +10,9 @@ describe('current-time tool', () => {
     expect(parsed.currentTime).toMatch(/\d{4}/);
   });
 
-  it('throws for an invalid time zone', async () => {
-    await expect(currentTime.invoke({ timeZone: 'not/a-zone' })).rejects.toThrow();
+  it.each(['Invalid/Zone', '+05:30'])('rejects %s during input validation', async (timeZone) => {
+    await expect(currentTime.invoke({ timeZone })).rejects.toThrow(
+      'did not match expected schema',
+    );
   });
 });

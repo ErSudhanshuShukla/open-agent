@@ -67,4 +67,43 @@ describe('huggingface_model_search tool', () => {
       'Unexpected response from Hugging Face',
     );
   });
+
+  it('supports searching by text-to-speech task alone', async () => {
+    const fetchMock = mockFetch([
+      { id: 'microsoft/speecht5_tts', downloads: 500000, likes: 900, pipeline_tag: 'text-to-speech' },
+    ]);
+
+    const result = await huggingFaceModelSearch.invoke({ task: 'text-to-speech' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const params = new URL(fetchMock.mock.calls[0][0] as string).searchParams;
+    expect(params.get('pipeline_tag')).toBe('text-to-speech');
+    expect(params.has('search')).toBe(false);
+    expect(result).toContain('microsoft/speecht5_tts');
+    expect(result).toContain('text-to-speech');
+  });
+
+  it('supports combining search text with the text-to-speech task', async () => {
+    const fetchMock = mockFetch([
+      { id: 'coqui/XTTS-v2', downloads: 750000, likes: 1200, pipeline_tag: 'text-to-speech' },
+    ]);
+
+    const result = await huggingFaceModelSearch.invoke({ search: 'tts', task: 'text-to-speech' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const params = new URL(fetchMock.mock.calls[0][0] as string).searchParams;
+    expect(params.get('search')).toBe('tts');
+    expect(params.get('pipeline_tag')).toBe('text-to-speech');
+    expect(result).toContain('coqui/XTTS-v2');
+    expect(result).toContain('text-to-speech');
+  });
+
+  it('still rejects unsupported tasks before calling fetch', async () => {
+    const fetchMock = mockFetch([]);
+
+    await expect(
+      huggingFaceModelSearch.invoke({ task: 'not-a-real-task' as never }),
+    ).rejects.toThrow(/schema/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

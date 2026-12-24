@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { timeZoneSchema } from './convertTimeZone.js';
 
 /** Returns the current date and time for an IANA time zone. */
 export default tool(
@@ -15,7 +16,7 @@ export default tool(
     name: 'current_time',
     description: 'Returns the current date and time in a time zone; use it for questions about local time.',
     schema: z.object({
-      timeZone: z.string().describe('IANA time-zone identifier, e.g. Asia/Tokyo'),
+      timeZone: timeZoneSchema.describe('IANA time-zone identifier, e.g. Asia/Tokyo'),
     }),
   },
 );

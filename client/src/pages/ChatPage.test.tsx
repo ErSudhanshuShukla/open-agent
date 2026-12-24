@@ -95,6 +95,73 @@ describe('chat workspace', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  it('shows the open chat title in the browser tab', async () => {
+    renderChat('/chats/chat-1');
+
+    await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
+  });
+
+  it('shows only the app name in the browser tab for a new chat', async () => {
+    document.title = 'Stale title';
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    expect(document.title).toBe('QuietChat');
+  });
+
+  it('updates the browser tab title when switching to another chat', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages' || url === '/api/conversation/chat-2/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
+
+    await user.click(await screen.findByRole('link', { name: 'Team time zones' }));
+
+    await waitFor(() => expect(document.title).toBe('Team time zones · QuietChat'));
+  });
+
+  it('updates the browser tab title after renaming the open chat', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto', updatedAt: new Date().toISOString() } },
+        });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
+
+    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Spring in Kyoto');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(document.title).toBe('Spring in Kyoto · QuietChat'));
+  });
+
+  it('restores the default browser tab title when the chat page unmounts', async () => {
+    const { unmount } = renderChat('/chats/chat-1');
+    await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
+
+    unmount();
+
+    expect(document.title).toBe('QuietChat');
+  });
+
   it('sends selected tools with the first message of a new chat', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/tools') return Response.json({

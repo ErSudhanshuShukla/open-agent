@@ -67,7 +67,7 @@ const isoInstantSchema = z.string().refine((value) => {
   return Number.isFinite(Date.parse(value));
 }, 'Must be a valid ISO-8601 date-time with an explicit UTC offset.');
 
-const timeZoneSchema = z.string().refine((timeZone) => {
+export const timeZoneSchema = z.string().refine((timeZone) => {
   if (/^[+-]/.test(timeZone)) return false; // offsets are not IANA names
 
   try {

@@ -10,6 +10,7 @@ const TASKS = [
   'question-answering',
   'feature-extraction',
   'automatic-speech-recognition',
+  'text-to-speech',
   'text-to-image',
   'image-classification',
 ] as const;
