@@ -13,9 +13,9 @@ interface MessageFields {
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
-  usage?: TokenUsage;
   createdAt: Date;
   updatedAt: Date;
+  usage?: TokenUsage;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(

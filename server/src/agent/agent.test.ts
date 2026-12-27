@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { buildAgent, MAX_TOOL_CALLS_PER_REPLY } from './agent.js';
+import { RESPONSE_STYLES, responseStyleNames, type ResponseStyle } from './responseStyles.js';
 import { ScriptedModel } from '../test/scriptedModel.js';
 import { tools } from './toolRegistry.js';
 
@@ -19,6 +20,32 @@ it('passes only enabled tools to each model without changing the registry', asyn
   expect(names(secondBind)).toContain('calculator');
   expect(names(secondBind)).not.toContain('current_time');
   expect(tools.map((tool) => tool.name)).toContain('calculator');
+});
+
+describe('buildAgent response style', () => {
+  /** Runs one reply and returns the system prompt the fake model received. */
+  async function promptFor(style?: ResponseStyle) {
+    const model = new ScriptedModel([new AIMessage('Answer')]);
+    const generate = vi.spyOn(model, '_generate');
+    await buildAgent(model, [], style).invoke({ messages: [new HumanMessage('Hello')] });
+    const [firstMessage] = generate.mock.calls[0]![0];
+    expect(firstMessage?.type).toBe('system');
+    return firstMessage!.text;
+  }
+
+  it('keeps the original prompt when the style is default or missing', async () => {
+    const original = 'Use a tool whenever it can provide a more accurate answer than guessing.';
+    expect(await promptFor()).toBe(original);
+    expect(await promptFor('default')).toBe(original);
+  });
+
+  it.each(responseStyleNames.filter((name) => name !== 'default'))(
+    'adds only the %s line after the original prompt',
+    async (style) => {
+      expect(RESPONSE_STYLES[style]).not.toBe('');
+      expect(await promptFor(style)).toBe(`${await promptFor()}\n${RESPONSE_STYLES[style]}`);
+    },
+  );
 });
 
 function calculatorCalls(index: number, count: number) {

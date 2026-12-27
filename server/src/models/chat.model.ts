@@ -1,5 +1,6 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
+import { DEFAULT_RESPONSE_STYLE, responseStyleNames, type ResponseStyle } from '../agent/responseStyles.js';
 
 /** Title a chat keeps until its first message is named. */
 
@@ -16,6 +17,7 @@ interface ChatFields {
   summaryLeaseOwner?: string;
   summaryLeaseUntil?: Date;
   disabledTools: string[];
+  style: ResponseStyle;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +32,7 @@ const chatSchema = new Schema<ChatFields>(
     summaryLeaseOwner: { type: String },
     summaryLeaseUntil: { type: Date },
     disabledTools: { type: [String], default: [] },
+    style: { type: String, enum: responseStyleNames, default: DEFAULT_RESPONSE_STYLE },
   },
   {
     timestamps: true,

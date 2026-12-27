@@ -42,11 +42,13 @@ function authApp() {
 
 function chatApp() {
   const controller = {
+    branchMessage: spyHandler(),
     sendMessage: spyHandler(),
     regenerate: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
     updateTools: spyHandler(),
+    updateStyle: spyHandler(),
     listMessages: spyHandler(),
     get: spyHandler(),
   };
@@ -157,6 +159,28 @@ describe('chat route validation', () => {
     expect(controller.rename.received).toHaveLength(0);
   });
 
+  it.each([
+    ['style is missing', {}],
+    ['style is unknown', { style: 'pirate' }],
+    ['style is empty', { style: '' }],
+    ['style has the wrong case', { style: 'Concise' }],
+    ['style is null', { style: null }],
+    ['style is an array', { style: ['concise'] }],
+    ['style is an object', { style: { name: 'concise' } }],
+    ['style is an object property name', { style: 'toString' }],
+  ])('changing the style rejects when %s before the controller runs', async (_label, body) => {
+    const { app, controller } = chatApp();
+
+    const response = await request(app)
+      .patch(`/api/conversation/${OBJECT_ID}/style`)
+      .set('Authorization', bearer)
+      .send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details[0].field).toBe('style');
+    expect(controller.updateStyle.received).toHaveLength(0);
+  });
+
   it.each(invalidIds)(
     'conversation routes reject the invalid id %s before the controller runs',
     async (id) => {
@@ -166,17 +190,23 @@ describe('chat route validation', () => {
         .patch(`/api/conversation/${id}`)
         .set('Authorization', bearer)
         .send({ title: 'Name' });
+      const style = await request(app)
+        .patch(`/api/conversation/${id}/style`)
+        .set('Authorization', bearer)
+        .send({ style: 'concise' });
       const get = await request(app).get(`/api/conversation/${id}`).set('Authorization', bearer);
       const messages = await request(app)
         .get(`/api/conversation/${id}/messages`)
         .set('Authorization', bearer);
 
-      for (const response of [rename, get, messages]) {
+      for (const response of [rename, style, get, messages]) {
         expect(response.status).toBe(400);
         expect(response.body.error.details[0].field).toBe('conversationId');
       }
       expect(
-        [controller.rename, controller.get, controller.listMessages].flatMap((handler) => handler.received),
+        [controller.rename, controller.updateStyle, controller.get, controller.listMessages].flatMap(
+          (handler) => handler.received,
+        ),
       ).toHaveLength(0);
     },
   );

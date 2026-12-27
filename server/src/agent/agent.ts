@@ -2,12 +2,15 @@ import { createAgent, createMiddleware, toolCallLimitMiddleware } from 'langchai
 import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { llmService } from '../services/llm.service.js';
+import { DEFAULT_RESPONSE_STYLE, RESPONSE_STYLES, type ResponseStyle } from './responseStyles.js';
 import { tools } from './toolRegistry.js';
 
 /** Maximum tool calls the assistant may make while answering one reply. */
 export const MAX_TOOL_CALLS_PER_REPLY = 6;
 
 const MAX_LIMIT_ERRORS_BEFORE_STOP = 3;
+
+const BASE_PROMPT = 'Use a tool whenever it can provide a more accurate answer than guessing.';
 
 const answerAfterToolLimitMiddleware = createMiddleware({
   name: 'AnswerAfterToolLimit',
@@ -55,12 +58,16 @@ const answerAfterToolLimitMiddleware = createMiddleware({
 });
 
 /** Builds the tool-using assistant, optionally with a test or alternate model. */
-export function buildAgent(model?: BaseChatModel, disabledTools: readonly string[] = []) {
+export function buildAgent(
+  model?: BaseChatModel,
+  disabledTools: readonly string[] = [],
+  style: ResponseStyle = DEFAULT_RESPONSE_STYLE,
+) {
   const disabled = new Set(disabledTools);
   const agent = createAgent({
     model: model ?? llmService.getChatModel(),
     tools: tools.filter((tool) => !disabled.has(tool.name)),
-    systemPrompt: 'Use a tool whenever it can provide a more accurate answer than guessing.',
+    systemPrompt: [BASE_PROMPT, RESPONSE_STYLES[style]].filter(Boolean).join('\n'),
     middleware: [
       // afterModel hooks run in reverse middleware-array order.
       answerAfterToolLimitMiddleware,

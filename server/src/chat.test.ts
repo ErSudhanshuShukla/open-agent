@@ -4,6 +4,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
+import { RESPONSE_STYLES } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { createApp } from './app.js';
 import { ChatModel } from './models/chat.model.js';
@@ -24,6 +25,26 @@ function scriptedApp(
       buildAgent(new ScriptedModel(replies, beforeGenerate), disabledTools),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
   });
+}
+
+/** Creates an app that records the system prompt and disabled tools used for every reply. */
+function promptRecordingApp() {
+  const prompts: string[] = [];
+  const disabledTools: string[][] = [];
+  const app = createApp({
+    buildAgent: (_model, disabled = [], style) => {
+      const model = new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Hello')));
+      const generate = model._generate.bind(model);
+      vi.spyOn(model, '_generate').mockImplementation((messages, ...rest) => {
+        prompts.push(messages[0]!.text);
+        disabledTools.push([...disabled]);
+        return generate(messages, ...rest);
+      });
+      return buildAgent(model, disabled, style);
+    },
+    buildTitleAgent: () => buildTitleAgent(new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Title')))),
+  });
+  return { app, prompts, disabledTools };
 }
 
 async function register(app: ReturnType<typeof createApp>, email: string) {
@@ -125,6 +146,135 @@ describe('conversation API', () => {
     expect(invalidStart.status).toBe(400);
     expect(forbidden.status).toBe(404);
     expect((await ChatModel.findById(chat._id))?.disabledTools).toEqual([]);
+  });
+
+  it('starts a chat with the chosen style and keeps using it for later replies', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'style@example.com');
+    const send = (body: object) =>
+      request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send(body);
+
+    const concise = await send({ content: 'Hi', style: 'concise' });
+    const conciseId = conversationIdFrom(concise.text);
+    const plain = await send({ content: 'Hi' });
+    const plainId = conversationIdFrom(plain.text);
+    await send({ content: 'Again', conversationId: conciseId });
+    await send({ content: 'Again', conversationId: plainId });
+
+    expect((await ChatModel.findById(conciseId))?.style).toBe('concise');
+    expect((await ChatModel.findById(plainId))?.style).toBe('default');
+    expect(prompts).toHaveLength(4);
+    expect(prompts[0]).toContain(RESPONSE_STYLES.concise);
+    expect(prompts[1]).not.toContain(RESPONSE_STYLES.concise);
+    expect(prompts[2]).toBe(prompts[0]);
+    expect(prompts[3]).toBe(prompts[1]);
+  });
+
+  it('regenerates an answer in the current style of the chat', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'style-regenerate@example.com');
+    const authorization = { Authorization: `Bearer ${token}` };
+
+    const first = await request(app).post('/api/conversation').set(authorization).send({ content: 'Hi', style: 'concise' });
+    const url = `/api/conversation/${conversationIdFrom(first.text)}`;
+    const sameStyle = await request(app).post(`${url}/regenerate`).set(authorization);
+    await request(app).patch(`${url}/style`).set(authorization).send({ style: 'detailed' });
+    const newStyle = await request(app).post(`${url}/regenerate`).set(authorization);
+
+    expect(sameStyle.text).toContain('event: done');
+    expect(newStyle.text).toContain('event: done');
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain(RESPONSE_STYLES.concise);
+    expect(prompts[1]).toBe(prompts[0]);
+    expect(prompts[2]).toContain(RESPONSE_STYLES.detailed);
+  });
+
+  it('changes the style of an owned chat and uses it for the next reply', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'style-change@example.com');
+    const send = (body: object) =>
+      request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send(body);
+    const chatId = conversationIdFrom((await send({ content: 'Hi' })).text);
+
+    for (const style of ['detailed', 'friendly', 'default'] as const) {
+      const before = await ChatModel.findById(chatId);
+      const updated = await request(app).patch(`/api/conversation/${chatId}/style`)
+        .set('Authorization', `Bearer ${token}`).send({ style });
+      expect(updated.status).toBe(200);
+      expect(updated.body).toMatchObject({ success: true, data: { conversation: { id: chatId, style } } });
+      // Picking a style is not chat activity, so it must not reorder the sidebar.
+      expect(updated.body.data.conversation.updatedAt).toBe(before!.updatedAt.toISOString());
+      await send({ content: 'Again', conversationId: chatId });
+    }
+
+    expect(prompts[1]).toBe(`${prompts[0]}\n${RESPONSE_STYLES.detailed}`);
+    expect(prompts[2]).toBe(`${prompts[0]}\n${RESPONSE_STYLES.friendly}`);
+    expect(prompts[3]).toBe(prompts[0]);
+  });
+
+  it('does not allow another user, or a signed-out user, to change a chat style', async () => {
+    const { app } = promptRecordingApp();
+    await register(app, 'style-owner@example.com');
+    const otherToken = await register(app, 'style-other@example.com');
+    const owner = await UserModel.findOne({ email: 'style-owner@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const url = `/api/conversation/${chat._id}/style`;
+
+    const other = await request(app).patch(url).set('Authorization', `Bearer ${otherToken}`).send({ style: 'concise' });
+    const signedOut = await request(app).patch(url).send({ style: 'concise' });
+
+    expect(other.status).toBe(404);
+    expect(other.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect(signedOut.status).toBe(401);
+    expect((await ChatModel.findById(chat._id))?.style).toBe('default');
+  });
+
+  it('applies the style together with disabled tools', async () => {
+    const { app, prompts, disabledTools } = promptRecordingApp();
+    const token = await register(app, 'style-tools@example.com');
+
+    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hi', style: 'friendly', disabledTools: ['calculator'] });
+
+    expect(response.text).toContain('event: done');
+    expect(prompts[0]).toContain(RESPONSE_STYLES.friendly);
+    expect(disabledTools[0]).toEqual(['calculator']);
+  });
+
+  it('treats chats saved before styles existed as default', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'old-chat@example.com');
+    const user = await UserModel.findOne({ email: 'old-chat@example.com' });
+    const { insertedId } = await ChatModel.collection.insertOne({
+      userId: user!._id, title: 'Old chat', createdAt: new Date(), updatedAt: new Date(),
+    } as never);
+
+    const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+    const reply = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hi', conversationId: insertedId.toString() });
+
+    expect(list.body.data.conversations[0].style).toBe('default');
+    expect(reply.text).toContain('event: done');
+    expect(prompts[0]).not.toContain('\n');
+  });
+
+  it('rejects an invalid first style, or a style sent for an existing chat, without saving anything', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'style-invalid@example.com');
+    const user = await UserModel.findOne({ email: 'style-invalid@example.com' });
+    const chat = await ChatModel.create({ userId: user!._id });
+    const send = (body: object) =>
+      request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send(body);
+
+    const invalid = await send({ content: 'Hi', style: 'pirate' });
+    const existing = await send({ content: 'Hi', style: 'concise', conversationId: chat._id.toString() });
+
+    expect(invalid.status).toBe(400);
+    expect(existing.status).toBe(400);
+    expect(await ChatModel.countDocuments()).toBe(1);
+    expect(await MessageModel.countDocuments()).toBe(0);
+    expect((await ChatModel.findById(chat._id))?.style).toBe('default');
+    expect(prompts).toHaveLength(0);
   });
 
   it('starts a conversation, streams the reply, saves both messages, and saves the AI title', async () => {
@@ -773,6 +923,149 @@ describe('conversation API', () => {
     expect(response.text).toContain('event: error');
     expect(updatedChat).not.toBeNull();
     expect(updatedChat!.updatedAt.getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
+  });
+
+  it('branches a conversation through the selected message', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch@example.com');
+    const user = await UserModel.findOne({ email: 'branch@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Project discussion',
+    });
+
+    const firstTime = new Date('2026-01-01T10:00:00Z');
+
+    const messages = await MessageModel.create([
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'First message',
+        createdAt: firstTime,
+      },
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'assistant',
+        content: 'Second message',
+        createdAt: new Date(firstTime.getTime() + 1000),
+      },
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'Third message',
+        createdAt: new Date(firstTime.getTime() + 2000),
+      },
+    ]);
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${messages[1]._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const branchId = response.body.data.conversation?.id;
+    const branchMessages = await MessageModel.find({ chatId: branchId })
+      .sort({ createdAt: 1, _id: 1 });
+    const originalMessages = await MessageModel.find({ chatId: chat._id });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.conversation.title).toBe('Project discussion (branch)');
+    expect(branchMessages.map((message) => message.content)).toEqual([
+      'First message',
+      'Second message',
+    ]);
+    const originalIds = new Set(messages.map((message) => message._id.toString()));
+
+    expect(branchMessages.every((message) => !originalIds.has(message._id.toString()))).toBe(true);
+    expect(originalMessages).toHaveLength(3);
+  });
+
+  it('branches long conversations without skipping messages', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch-long@example.com');
+    const user = await UserModel.findOne({ email: 'branch-long@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Long conversation',
+    });
+
+    const firstTime = new Date('2026-01-01T10:00:00Z');
+    const messages = await MessageModel.create(
+      Array.from({ length: 205 }, (_, index) => ({
+        chatId: chat._id,
+        userId: user!._id,
+        role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+        content: `Message ${index + 1}`,
+        createdAt: new Date(firstTime.getTime() + index * 1000),
+      })),
+    );
+
+    const selectedMessage = messages[204];
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${selectedMessage._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const branchMessages = await MessageModel.find({
+      chatId: response.body.data.conversation?.id,
+    }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(201);
+    expect(branchMessages).toHaveLength(205);
+    expect(branchMessages.map((message) => message.content)).toEqual(
+      messages.map((message) => message.content),
+    );
+  });
+
+  it('does not allow another user to branch a conversation', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'branch-owner@example.com');
+    const otherToken = await register(app, 'branch-other@example.com');
+    const owner = await UserModel.findOne({ email: 'branch-owner@example.com' });
+
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'user',
+      content: 'Private message',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/branch`)
+      .set('Authorization', `Bearer ${otherToken}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect(await ChatModel.countDocuments()).toBe(1);
+    expect(await MessageModel.countDocuments()).toBe(1);
+  });
+
+  it('rejects a message that does not belong to the conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch-invalid@example.com');
+    const user = await UserModel.findOne({ email: 'branch-invalid@example.com' });
+
+    const firstChat = await ChatModel.create({ userId: user!._id });
+    const secondChat = await ChatModel.create({ userId: user!._id });
+
+    const message = await MessageModel.create({
+      chatId: secondChat._id,
+      userId: user!._id,
+      role: 'user',
+      content: 'Different conversation',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${firstChat._id}/messages/${message._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_FOUND');
+    expect(await ChatModel.countDocuments()).toBe(2);
   });
 
   it('persists and streams exact token usage when usage_metadata is present', async () => {

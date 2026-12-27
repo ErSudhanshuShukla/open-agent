@@ -1,10 +1,15 @@
+import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import { ChatModel } from '../models/chat.model.js';
 
 /** Provides chat persistence scoped to its owner. */
 export class ChatDAO {
   /** Creates an untitled chat for its owner. */
-  async create(userId: string, disabledTools: readonly string[] = []) {
-    return ChatModel.create({ userId, disabledTools: [...disabledTools] });
+  async create(
+    userId: string,
+    disabledTools: readonly string[] = [],
+    style: ResponseStyle = DEFAULT_RESPONSE_STYLE,
+  ) {
+    return ChatModel.create({ userId, disabledTools: [...disabledTools], style });
   }
 
   /** Lists a user's newest chats first, capped at fifty. */
@@ -37,6 +42,15 @@ export class ChatDAO {
       { _id: chatId, userId },
       { $set: { disabledTools: [...disabledTools] } },
       { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Updates the response style only for the conversation's owner, without counting it as chat activity. */
+  async updateStyleForUser(chatId: string, userId: string, style: ResponseStyle) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { style } },
+      { new: true, runValidators: true, timestamps: false },
     ).exec();
   }
 
@@ -118,12 +132,16 @@ export class ChatDAO {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
   }
 
-    /** Lists a bounded batch of a user's chats in creation order using an _id. */
+  /** Deletes a chat by its identifier. */
+  async deleteById(chatId: string): Promise<void> {
+    await ChatModel.deleteOne({ _id: chatId }).exec();
+  }
+
+  /** Lists a bounded batch of a user's chats in creation order using an _id. */
   async listBatchByUser(userId: string, limit: number, afterId?: string) {
     const filter = afterId ? { userId, _id: { $gt: afterId } } : { userId };
     return ChatModel.find(filter).sort({ _id: 1 }).limit(limit).exec();
   }
-
 }
 
 /** Shared chat persistence adapter. */
