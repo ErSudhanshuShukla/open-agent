@@ -595,7 +595,9 @@ describe('chat workspace', () => {
       expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 
       await user.click(screen.getByRole('button', { name: 'New chat' }));
-      await user.type(screen.getByRole('textbox', { name: 'Message' }), ' again{Enter}');
+      const newComposer = screen.getByRole('textbox', { name: 'Message' });
+      expect(newComposer).toHaveValue('');
+      await user.type(newComposer, 'Hello again{Enter}');
       await waitFor(() => expect(bodies).toEqual([
         { content: 'Hello', conversationId: 'chat-2' },
         { content: 'Hello again' },
