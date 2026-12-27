@@ -45,10 +45,6 @@ export class MessageDAO {
   async findRecentForChat(chatId: string, limit: number, after?: MessageCheckpoint) {
     const messages = await MessageModel.find(messagesAfter(chatId, after))
       .sort({ createdAt: -1, _id: -1 })
-  /** Loads the newest history window and returns it in chronological order. */
-  async findRecentForChat(chatId: string, limit: number) {
-    const messages = await MessageModel.find({ chatId })
-      .sort({ createdAt: -1 })
       .limit(limit)
       .exec();
     return messages.reverse();
@@ -62,6 +58,8 @@ export class MessageDAO {
   /** Lists the oldest messages after the optional checkpoint, in chronological order. */
   async listAfter(chatId: string, after: MessageCheckpoint | undefined, limit: number) {
     return MessageModel.find(messagesAfter(chatId, after)).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
+  }
+
   /** Deletes all messages belonging to a chat. */
   async deleteByChat(chatId: string): Promise<void> {
     await MessageModel.deleteMany({ chatId }).exec();

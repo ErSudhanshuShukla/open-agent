@@ -6,6 +6,7 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import {
   checkpointOf,
   fitHistoryToTokenBudget,
@@ -16,7 +17,6 @@ import {
   withSummaryContext,
 } from '../agent/summaryAgent.js';
 import type { SummaryAgent } from '../agent/summaryAgent.js';
-import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -51,7 +51,6 @@ export class ChatController {
     private readonly messages: MessageDAO = messageDAO,
     private readonly maxConcurrentSummaries = MAX_CONCURRENT_SUMMARIES,
   ) {}
-  ) { }
 
   /** Global count of summary jobs currently running on this server instance. */
   private activeSummaries = 0;
