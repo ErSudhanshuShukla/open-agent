@@ -6,12 +6,14 @@ import {
   getChat,
   listChats,
   listMessages,
+  pinChat,
   renameChat,
   streamMessage,
   streamRegenerate,
   updateChatStyle,
   updateChatTools,
   type Chat,
+  type ChatAttachment,
   type Message,
   type ResponseStyle,
 } from '../api/chats.ts';
@@ -24,6 +26,8 @@ import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
+import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
@@ -69,6 +73,8 @@ export function ChatPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
+  const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -76,6 +82,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
   // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
   const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
@@ -151,6 +158,7 @@ export function ChatPage() {
     setActiveTools([]);
     abortVoice();
     setError('');
+    setAttachment(undefined);
 
     if (!chatId) {
       resetAutoScroll();
@@ -219,11 +227,25 @@ export function ChatPage() {
     abortVoice();
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
+    setAttachment(undefined);
+    setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
     setNewChatStyle('default');
     navigate('/chats');
   }
+
+  useShortcuts({
+    onNewChat() {
+      newChat();
+      input.current?.focus();
+    },
+    onFocusInput: () => input.current?.focus(),
+    onOpenHelp: () => setShortcutsOpen(true),
+    },
+    input,
+    !shortcutsOpen,
+  );
 
   function storeChatTools(chat: Chat) {
     setChats((current) => {
@@ -301,6 +323,13 @@ export function ChatPage() {
       );
     }
   }
+  async function handlePinChat(id: string, pinned: boolean) {
+    const updatedChat = await pinChat(id, pinned);
+
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...chat, pinnedAt: updatedChat.pinnedAt } : chat)),
+    );
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -312,6 +341,7 @@ export function ChatPage() {
     let responseChatId = chatId;
     abortVoice();
     setPrompt('');
+    setAttachment(undefined);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -322,7 +352,13 @@ export function ChatPage() {
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools, submittedStyle);
+      const response = await streamMessage(
+        content,
+        chatId,
+        attachment,
+        chatId ? undefined : submittedDisabledTools,
+        submittedStyle,
+      );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
         applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, submittedStyle);
@@ -588,6 +624,7 @@ export function ChatPage() {
         collapsed={sidebarCollapsed}
         onNewChat={newChat}
         onRenameChat={handleRenameChat}
+        onPinChat={handlePinChat}
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}
@@ -599,6 +636,7 @@ export function ChatPage() {
           onMenuClick={openSidebar}
           messages={messages}
           busy={busy}
+          onShortcutsClick={() => setShortcutsOpen(true)}
         />
 
         <section
@@ -658,9 +696,12 @@ export function ChatPage() {
           <MessageInput
             value={prompt}
             busy={busy || savingTools || Boolean(pendingStyle)}
+            attachment={attachment}
+            attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
             voice={voice}
             onChange={setPrompt}
+            onAttachmentChange={setAttachment}
             onSubmit={submit}
           />
           <p className="mt-3 text-center text-xs text-muted">
@@ -668,6 +709,7 @@ export function ChatPage() {
           </p>
         </div>
       </main>
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }

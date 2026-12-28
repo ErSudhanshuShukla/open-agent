@@ -66,6 +66,20 @@ describe('HTTP foundation', () => {
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
   });
+
+  it('returns a clear 413 envelope for oversized JSON bodies', async () => {
+    const response = await request(createApp())
+      .post('/api/health')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ value: 'a'.repeat(100 * 1024) }));
+
+    expect(response.status).toBe(413);
+    expect(response.body).toMatchObject({
+      success: false,
+      message: 'The request is too large. Choose a smaller attachment or shorten your message.',
+      error: { code: 'PAYLOAD_TOO_LARGE' },
+    });
+  });
 });
 
 describe('trusted proxy policy', () => {

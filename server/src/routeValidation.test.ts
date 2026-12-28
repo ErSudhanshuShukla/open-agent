@@ -47,6 +47,7 @@ function chatApp() {
     regenerate: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
+    pin: spyHandler(),
     updateTools: spyHandler(),
     updateStyle: spyHandler(),
     listMessages: spyHandler(),
@@ -210,6 +211,36 @@ describe('chat route validation', () => {
       ).toHaveLength(0);
     },
   );
+
+  it.each([
+    ['pinned is a string', { pinned: 'true' }],
+    ['pinned is missing', {}],
+    ['pinned is an object', { pinned: { value: true } }],
+  ])('pin rejects when %s before the controller runs', async (_label, body) => {
+    const { app, controller } = chatApp();
+
+    const response = await request(app)
+      .patch(`/api/conversation/${OBJECT_ID}/pin`)
+      .set('Authorization', bearer)
+      .send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(controller.pin.received).toHaveLength(0);
+  });
+
+  it.each(invalidIds)('pin rejects the invalid conversation id %s before the controller runs', async (id) => {
+    const { app, controller } = chatApp();
+
+    const response = await request(app)
+      .patch(`/api/conversation/${id}/pin`)
+      .set('Authorization', bearer)
+      .send({ pinned: true });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details[0].field).toBe('conversationId');
+    expect(controller.pin.received).toHaveLength(0);
+  });
 
   it('passes only validated fields to the controller, never a client-supplied owner', async () => {
     const { app, controller } = chatApp();

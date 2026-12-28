@@ -2,12 +2,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type FormEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatAttachment } from '../api/chats.ts';
 import { MessageInput } from './MessageInput.tsx';
 
 describe('MessageInput', () => {
   function renderInput() {
     const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
-    render(<MessageInput value="Hello" busy={false} onChange={() => undefined} onSubmit={onSubmit} />);
+    render(<MessageInput value="Hello" busy={false} onChange={() => undefined}
+      onAttachmentChange={() => undefined} onSubmit={onSubmit} />);
     return { input: screen.getByRole('textbox', { name: 'Message' }), onSubmit };
   }
 
@@ -305,5 +307,71 @@ describe('MessageInput', () => {
     } finally {
       external.remove();
     }
+  });
+
+  it('shows an error for a non-text filename', async () => {
+    renderInput();
+    const file = new File(['image'], 'photo.png', { type: 'image/png' });
+
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [file] } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+  });
+
+  it.each([
+    ['Hindi', 'न'.repeat(21_845)],
+    ['emoji', '😀'.repeat(16_384)],
+    ['escaped characters', '\n'.repeat(32_768)],
+  ])('shows a clear error for oversized JSON-encoded %s text', async (_description, text) => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['text'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue(text),
+    });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+  });
+
+  it('rejects an oversized text file before reading it', async () => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['x'.repeat(64 * 1024 + 1)], 'notes.txt', { type: 'text/plain' });
+    const readText = vi.fn().mockResolvedValue('notes');
+    Object.defineProperty(file, 'text', { value: readText });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(readText).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+    expect(screen.getByLabelText('Choose text file')).toHaveValue('');
+  });
+
+  it('shows the chosen filename, explains transient availability, and removes it', async () => {
+    const user = userEvent.setup();
+    function ControlledInput() {
+      const [attachment, setAttachment] = useState<ChatAttachment>();
+      return (
+        <MessageInput value="Hello" busy={false} attachment={attachment}
+          onChange={() => undefined} onAttachmentChange={setAttachment}
+          onSubmit={(event) => event.preventDefault()} />
+      );
+    }
+    render(<ControlledInput />);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('notes') });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.getByText(/This file is only sent with this message and isn’t saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove attachment' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
   });
 });

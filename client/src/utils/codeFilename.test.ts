@@ -30,66 +30,66 @@ describe('codeFilename', () =>{
     it('return correct css extension', () => {
         expect(codeFilename('css')).toBe('code.css');
     });
-  
+
 
     it('return correct json extension', () => {
         expect(codeFilename('json')).toBe('code.json');
     });
 
 
-     
+
     it('return correct sql extension', () => {
         expect(codeFilename('sql')).toBe('code.sql');
     });
 
-    
+
     it('return correct bash extension', () => {
         expect(codeFilename('bash')).toBe('code.sh');
     });
 
-    
+
     it('return correct sh extension', () => {
         expect(codeFilename('sh')).toBe('code.sh');
     });
 
-    
+
     it('return correct yaml extension', () => {
         expect(codeFilename('yaml')).toBe('code.yaml');
     });
 
-    
+
     it('return correct yml extension', () => {
         expect(codeFilename('yml')).toBe('code.yaml');
     });
 
-    
+
     it('return correct markdown extension', () => {
         expect(codeFilename('markdown')).toBe('code.md');
     });
 
-    
+
     it('return correct md extension', () => {
         expect(codeFilename('md')).toBe('code.md');
     });
 
-    
+
     it('return correct ruby extension', () => {
         expect(codeFilename('ruby')).toBe('code.rb');
     });
 
-    
+
     it('return correct rb extension', () => {
         expect(codeFilename('rb')).toBe('code.rb');
     });
 
-    
+
     it('return correct php extension', () => {
         expect(codeFilename('php')).toBe('code.php');
     });
 
 
 
-    
+
 it('returns correct JSX extension', () => {
     expect(codeFilename('jsx')).toBe('code.jsx');
 });

@@ -36,5 +36,5 @@ export function codeFilename(language?: string): string {
   ? extensions[normalizedLanguage]
   : 'txt';
     return `code.${extension}`;
-    
+
 }

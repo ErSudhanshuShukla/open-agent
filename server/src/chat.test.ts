@@ -68,12 +68,16 @@ describe('conversation API', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await Promise.all([ChatModel.deleteMany({}), MessageModel.deleteMany({}), UserModel.deleteMany({})]);
+    await Promise.all([
+      ChatModel.deleteMany({}),
+      MessageModel.deleteMany({}),
+      UserModel.deleteMany({}),
+    ]);
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongo.stop();
+    await mongo?.stop();
   });
 
   it('saves initial tool settings and uses the saved settings on later replies', async () => {
@@ -323,9 +327,7 @@ describe('conversation API', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const titleModel = new ScriptedModel([new AIMessage('Docker Networking')]);
-
     const titleSpy = vi.spyOn(titleModel, '_generate');
-
     const replyModel = new ScriptedModel([new AIMessage('Docker containers communicate through networks.')]);
 
     vi.spyOn(replyModel, '_generate').mockRejectedValueOnce(new Error('Simulated assistant failure'));
@@ -348,6 +350,7 @@ describe('conversation API', () => {
     expect(titleSpy).not.toHaveBeenCalled();
 
     expect((await ChatModel.findById(chatId))?.title).toBe('New chat');
+
     const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send({
       content: 'Please try again.',
       conversationId: chatId,
@@ -356,8 +359,8 @@ describe('conversation API', () => {
     expect(second.text).toContain('event: done');
     expect(second.text).toContain('event: title');
     expect(titleSpy).toHaveBeenCalledTimes(1);
-
     expect((await ChatModel.findById(chatId))?.title).toBe('Docker Networking');
+
     const titleMessages = titleSpy.mock.calls[0][0];
 
     expect(titleMessages).toEqual(
@@ -376,14 +379,11 @@ describe('conversation API', () => {
       [new AIMessage('Friendly Greeting')],
     );
     const token = await register(app, 'continue@example.com');
-    const first = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${token}`)
+    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello' });
+
     const chatId = conversationIdFrom(first.text);
-    const second = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${token}`)
+    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
       .send({ content: 'Are you there?', conversationId: chatId });
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
 
@@ -403,13 +403,13 @@ describe('conversation API', () => {
 
   it('falls back to the first message when the title agent fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
     const app = scriptedApp([new AIMessage('Sure.')]);
     const token = await register(app, 'fallback@example.com');
     const content = 'Plan a relaxed three-day weekend itinerary for Kyoto in spring';
-    const response = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${token}`)
+    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
       .send({ content });
+
     const savedChat = await ChatModel.findById(conversationIdFrom(response.text));
 
     expect(response.text).toContain('event: done');
@@ -421,28 +421,24 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Hello.')], [new AIMessage('Greeting')]);
     const firstToken = await register(app, 'first@example.com');
     const secondToken = await register(app, 'second@example.com');
-    const created = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${firstToken}`)
+    const created = await request(app).post('/api/conversation').set('Authorization', `Bearer ${firstToken}`)
       .send({ content: 'Hi' });
+
     const chatId = conversationIdFrom(created.text);
+
     const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${firstToken}`);
-    const get = await request(app)
-      .get(`/api/conversation/${chatId}`)
+    const get = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${firstToken}`);
+    const messages = await request(app).get(`/api/conversation/${chatId}/messages`)
       .set('Authorization', `Bearer ${firstToken}`);
-    const messages = await request(app)
-      .get(`/api/conversation/${chatId}/messages`)
-      .set('Authorization', `Bearer ${firstToken}`);
-    const hidden = await request(app)
-      .get(`/api/conversation/${chatId}`)
-      .set('Authorization', `Bearer ${secondToken}`);
-    const hijack = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${secondToken}`)
+    const hidden = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${secondToken}`);
+    const hijack = await request(app).post('/api/conversation').set('Authorization', `Bearer ${secondToken}`)
       .send({ content: 'Let me in', conversationId: chatId });
 
     expect(list.body.data.conversations).toHaveLength(1);
-    expect(get.body.data.conversation).toMatchObject({ id: chatId, title: 'Greeting' });
+    expect(get.body.data.conversation).toMatchObject({
+      id: chatId,
+      title: 'Greeting',
+    });
     expect(messages.body.data.messages).toHaveLength(2);
     expect(hidden.status).toBe(404);
     expect(hidden.body.error.code).toBe('CONVERSATION_NOT_FOUND');
@@ -468,6 +464,128 @@ describe('conversation API', () => {
       title: 'Weekend plans',
     });
     expect((await ChatModel.findById(chat._id))?.title).toBe('Weekend plans');
+  });
+
+  it('pins and unpins an owned conversation and lists pinned conversations first', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'pin@example.com');
+    const user = await UserModel.findOne({ email: 'pin@example.com' });
+
+    const olderChat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Older chat',
+    });
+
+    const newerChat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Newer chat',
+    });
+
+    const olderActivity = new Date('2026-01-01T00:00:00.000Z');
+    const newerActivity = new Date('2026-01-02T00:00:00.000Z');
+
+    await ChatModel.updateOne(
+      { _id: olderChat._id },
+      { $set: { updatedAt: olderActivity } },
+      { timestamps: false },
+    );
+
+    await ChatModel.updateOne(
+      { _id: newerChat._id },
+      { $set: { updatedAt: newerActivity } },
+      { timestamps: false },
+    );
+
+    const originalUpdatedAt = (await ChatModel.findById(olderChat._id))!.updatedAt;
+
+    // Pin the newer-activity chat first.
+    const pinNewerChat = await request(app)
+      .patch(`/api/conversation/${newerChat._id}/pin`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ pinned: true });
+
+    expect(pinNewerChat.status).toBe(200);
+
+    // Ensure the second pin receives a later timestamp.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Pin the older-activity chat more recently.
+    const pin = await request(app)
+      .patch(`/api/conversation/${olderChat._id}/pin`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ pinned: true });
+
+    expect(pin.status).toBe(200);
+    expect(pin.body.data.conversation.pinnedAt).toBeTruthy();
+
+    const pinnedChat = await ChatModel.findById(olderChat._id);
+
+    expect(pinnedChat?.updatedAt.getTime()).toBe(originalUpdatedAt.getTime());
+
+    const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+
+    expect(list.body.data.conversations.map((chat: { id: string }) => chat.id)).toEqual([
+      olderChat._id.toString(),
+      newerChat._id.toString(),
+    ]);
+
+    const unpin = await request(app)
+      .patch(`/api/conversation/${olderChat._id}/pin`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ pinned: false });
+
+    expect(unpin.status).toBe(200);
+    expect(unpin.body.data.conversation.pinnedAt).toBeNull();
+
+    const updatedList = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+
+    expect(updatedList.body.data.conversations.map((chat: { id: string }) => chat.id)).toEqual([
+      newerChat._id.toString(),
+      olderChat._id.toString(),
+    ]);
+  });
+
+  it('does not allow another user to pin a conversation', async () => {
+    const app = scriptedApp([]);
+    const ownerToken = await register(app, 'pin-owner@example.com');
+    const otherToken = await register(app, 'pin-other@example.com');
+
+    const owner = await UserModel.findOne({ email: 'pin-owner@example.com' });
+    const chat = await ChatModel.create({
+      userId: owner!._id,
+      title: 'Private conversation',
+    });
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/pin`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ pinned: true });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect((await ChatModel.findById(chat._id))?.pinnedAt).toBeNull();
+
+    const ownerList = await request(app)
+      .get('/api/conversation')
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    expect(ownerList.body.data.conversations).toHaveLength(1);
+  });
+
+  it('rejects invalid pin values', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'invalid-pin@example.com');
+    const user = await UserModel.findOne({ email: 'invalid-pin@example.com' });
+    const chat = await ChatModel.create({ userId: user!._id });
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/pin`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ pinned: 'invalid' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect((await ChatModel.findById(chat._id))?.pinnedAt).toBeNull();
   });
 
   it('does not overwrite a manual rename while automatic title generation is pending', async () => {
@@ -538,6 +656,7 @@ describe('conversation API', () => {
       .patch(`/api/conversation/${chat._id}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ title: '   ' });
+
     const tooLong = await request(app)
       .patch(`/api/conversation/${chat._id}`)
       .set('Authorization', `Bearer ${token}`)
@@ -852,15 +971,13 @@ describe('conversation API', () => {
       ],
       [new AIMessage('Percentage Calculation')],
     );
+
     const token = await register(app, 'tool@example.com');
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Calculate 18% of 2499.' });
-    const assistant = await MessageModel.findOne({
-      chatId: conversationIdFrom(response.text),
-      role: 'assistant',
-    });
+    const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
 
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"started"}');
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"finished"}');
@@ -871,13 +988,9 @@ describe('conversation API', () => {
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {
     const app = createApp();
     const token = await register(app, 'empty@example.com');
-    const empty = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${token}`)
+    const empty = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
       .send({ content: '   ' });
-    const badId = await request(app)
-      .post('/api/conversation')
-      .set('Authorization', `Bearer ${token}`)
+    const badId = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello', conversationId: 'not-an-id' });
 
     expect(empty.status).toBe(400);
@@ -895,10 +1008,10 @@ describe('conversation API', () => {
 
     const app = scriptedApp([]);
     const token = await register(app, 'failed-reply@example.com');
-
     const user = await UserModel.findOne({ email: 'failed-reply@example.com' });
+
     const chat = await ChatModel.create({
-      userId: user?._id,
+      userId: user!._id,
       title: 'Existing conversation',
     });
 
@@ -1082,6 +1195,7 @@ describe('conversation API', () => {
       ],
       [new AIMessage('Exact Usage Test')],
     );
+
     const token = await register(app, 'usage-exact@example.com');
     const response = await request(app)
       .post('/api/conversation')
@@ -1104,6 +1218,7 @@ describe('conversation API', () => {
   it('persists and streams estimated token usage when usage_metadata is absent', async () => {
     const replyText = 'Hello without metadata.';
     const app = scriptedApp([new AIMessage(replyText)], [new AIMessage('Estimated Usage Test')]);
+
     const token = await register(app, 'usage-estimated@example.com');
     const response = await request(app)
       .post('/api/conversation')
@@ -1111,7 +1226,10 @@ describe('conversation API', () => {
       .send({ content: 'Say hello' });
 
     const chatId = conversationIdFrom(response.text);
-    const assistant = await MessageModel.findOne({ chatId, role: 'assistant' });
+    const assistant = await MessageModel.findOne({
+      chatId,
+      role: 'assistant',
+    });
 
     expect(response.status).toBe(200);
     expect(response.text).toContain('"isEstimated":true');
@@ -1119,5 +1237,115 @@ describe('conversation API', () => {
       isEstimated: true,
     });
     expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
+  });
+
+  it('streams a reply with the attachment included in the model history', async () => {
+    const generateSpy = vi.spyOn(ScriptedModel.prototype, '_generate');
+    const app = scriptedApp([new AIMessage('I read the attached text.')]);
+    const token = await register(app, 'attachment-history@example.com');
+    const text = 'Notes for the assistant';
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Summarize this file.',
+        attachment: { name: 'notes.TXT', text },
+        disabledTools: ['calculator'],
+      });
+    const chatId = conversationIdFrom(response.text);
+
+    expect(response.status).toBe(200);
+    expect((await ChatModel.findById(chatId))?.disabledTools).toEqual(['calculator']);
+    expect(response.text).toContain('event: token');
+    expect(response.text).toContain('event: done');
+    expect(
+      generateSpy.mock.calls.some(([messages]) =>
+        messages.some(
+          (message) => typeof message.content === 'string' && message.content.includes(`<attachment>\n${text}\n</attachment>`),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('stores only the original message content when a text file is attached', async () => {
+    const app = scriptedApp([new AIMessage('Done.')]);
+    const token = await register(app, 'attachment-storage@example.com');
+    const text = 'Private file contents';
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'private.txt', text } });
+    const chatId = conversationIdFrom(response.text);
+    const userMessage = await MessageModel.findOne({ chatId, role: 'user' });
+
+    expect(response.status).toBe(200);
+    expect(userMessage?.content).toBe('Review this file.');
+    expect(userMessage?.content).not.toContain(text);
+  });
+
+  it('rejects attachments whose filenames are not plain text files', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'attachment-type@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'photo.png', text: 'not an image' } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Only plain text (.txt) files are supported',
+    });
+  });
+
+  it.each([
+    ['missing name', { text: 'file contents' }],
+    ['missing text', { name: 'notes.txt' }],
+    ['empty object', {}],
+    ['null', null],
+    ['extra keys', { name: 'notes.txt', text: 'file contents', metadata: 'unexpected' }],
+  ])('rejects an invalid attachment object (%s)', async (_description, attachment) => {
+    const app = scriptedApp([]);
+    const token = await register(app, `attachment-shape-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment });
+
+    expect(response.status).toBe(400);
+  });
+
+  it.each([
+    ['Hindi', 'न'.repeat(21_845)],
+    ['emoji', '😀'.repeat(16_384)],
+    ['escaped characters', '\n'.repeat(32_768)],
+  ])('rejects %s attachment text above the JSON-encoded byte limit', async (_description, text) => {
+    const app = scriptedApp([]);
+    const token = await register(app, `attachment-bytes-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'large.txt', text } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Attachment text must be no larger than 64 KB when JSON-encoded',
+    });
+  });
+
+  it('rejects attachment text containing a NUL character', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'attachment-nul@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'nul.txt', text: 'before\u0000after' } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Attachment text must not contain a NUL character',
+    });
   });
 });

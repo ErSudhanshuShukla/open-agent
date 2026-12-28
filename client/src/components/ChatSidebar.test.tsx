@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +20,7 @@ describe('ChatSidebar search', () => {
           collapsed={false}
           onNewChat={vi.fn()}
           onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={vi.fn().mockResolvedValue(undefined)}
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
@@ -61,14 +63,48 @@ describe('ChatSidebar search', () => {
     expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Team time zones' })).not.toBeInTheDocument();
   });
+
+  it('includes pinned chats in search results', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[
+            {
+              id: 'pinned-1',
+              title: 'Pinned Kyoto trip',
+              pinnedAt: new Date(2026, 11, 21, 10, 0).toISOString(),
+            },
+            { id: 'chat-2', title: 'Team time zones' },
+          ]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={vi.fn().mockResolvedValue(undefined)}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'kyoto');
+
+    expect(screen.getByRole('link', { name: 'Pinned Kyoto trip' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Team time zones' })).not.toBeInTheDocument();
+  });
 });
 
 describe('ChatSidebar date groups', () => {
   it('groups chats under date headings and keeps the active chat reachable by keyboard', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
+
     try {
       vi.setSystemTime(new Date(2026, 11, 21, 12, 0));
       const user = userEvent.setup();
+
       render(
         <MemoryRouter>
           <ChatSidebar
@@ -87,6 +123,7 @@ describe('ChatSidebar date groups', () => {
             collapsed={false}
             onNewChat={vi.fn()}
             onRenameChat={vi.fn().mockResolvedValue(undefined)}
+            onPinChat={vi.fn().mockResolvedValue(undefined)}
             onSignOut={vi.fn()}
             onClose={vi.fn()}
             onCollapse={vi.fn()}
@@ -100,15 +137,152 @@ describe('ChatSidebar date groups', () => {
       expect(screen.getByRole('heading', { name: 'Unknown date' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Previous 7 days' })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Legacy chat' })).toBeInTheDocument();
+
       const activeChat = screen.getByRole('link', { name: 'Today chat' });
       expect(activeChat).toHaveAttribute('aria-current', 'page');
+
       for (let index = 0; index < 10 && document.activeElement !== activeChat; index += 1) {
         await user.tab();
       }
+
       expect(activeChat).toHaveFocus();
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ChatSidebar pinning', () => {
+  it('displays pinned chats above date groups, most recently pinned first', () => {
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[
+            {
+              id: 'chat-1',
+              title: 'First pinned',
+              pinnedAt: new Date(2026, 11, 20).toISOString(),
+            },
+            {
+              id: 'chat-2',
+              title: 'Recently pinned',
+              pinnedAt: new Date(2026, 11, 21).toISOString(),
+            },
+            {
+              id: 'chat-3',
+              title: 'Regular chat',
+              updatedAt: new Date(2026, 11, 21).toISOString(),
+            },
+          ]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={vi.fn().mockResolvedValue(undefined)}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    const pinnedSection = screen.getByRole('heading', { name: 'Pinned' }).closest('section');
+
+    expect(pinnedSection).not.toBeNull();
+
+    const pinnedLinks = within(pinnedSection!).getAllByRole('link');
+
+    expect(pinnedLinks.map((link) => link.textContent)).toEqual([
+      'Recently pinned',
+      'First pinned',
+    ]);
+
+    const regularChat = screen.getByRole('link', { name: 'Regular chat' });
+
+    expect(
+      pinnedSection!.compareDocumentPosition(regularChat) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('pins an unpinned chat when the pin button is clicked', async () => {
+    const user = userEvent.setup();
+    const onPinChat = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[{ id: 'chat-1', title: 'Trip to Kyoto' }]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={onPinChat}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Pin Trip to Kyoto' }));
+
+    expect(onPinChat).toHaveBeenCalledExactlyOnceWith('chat-1', true);
+  });
+
+  it('unpins an already pinned chat when the unpin button is clicked', async () => {
+    const user = userEvent.setup();
+    const onPinChat = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[
+            {
+              id: 'chat-1',
+              title: 'Trip to Kyoto',
+              pinnedAt: new Date(2026, 11, 21).toISOString(),
+            },
+          ]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={onPinChat}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Unpin Trip to Kyoto' }));
+
+    expect(onPinChat).toHaveBeenCalledExactlyOnceWith('chat-1', false);
+  });
+
+  it('displays an error when pinning fails', async () => {
+    const user = userEvent.setup();
+    const onPinChat = vi.fn().mockRejectedValue(new Error('Pin operation failed'));
+
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[{ id: 'chat-1', title: 'Trip to Kyoto' }]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={onPinChat}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Pin Trip to Kyoto' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pin operation failed');
   });
 });
 
@@ -126,6 +300,7 @@ describe('ChatSidebar loading states', () => {
           collapsed={false}
           onNewChat={vi.fn()}
           onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onPinChat={vi.fn().mockResolvedValue(undefined)}
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}

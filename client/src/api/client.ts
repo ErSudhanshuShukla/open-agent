@@ -18,6 +18,8 @@ export class ApiError extends Error {
   }
 }
 
+const REQUEST_TOO_LARGE_MESSAGE = 'The request is too large. Choose a smaller attachment or shorten your message.';
+
 let accessToken: string | null = null;
 let refreshRequest: Promise<string | null> | null = null;
 let onUnauthorized: () => void = () => undefined;
@@ -107,6 +109,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       accessToken = null;
       onUnauthorized();
     }
+    if (retried.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
     if (!retried.ok) {
       const payload = (await retried.json()) as ApiEnvelope<unknown>;
       if (!payload.success) throw new ApiError(payload.message, retried.status, payload.error.details);
@@ -118,6 +121,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     accessToken = null;
     onUnauthorized();
   }
+  if (response.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
   if (!response.ok) {
     const payload = (await response.json()) as ApiEnvelope<unknown>;
     if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import type { ChatAttachment } from '../api/chats.ts';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
 import { Icon } from './Icon.tsx';
 
@@ -13,9 +14,12 @@ type VoiceControl = {
 type Props = {
   value: string;
   busy: boolean;
+  attachment?: ChatAttachment;
+  attachmentResetKey?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
   onChange: (value: string) => void;
+  onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -29,7 +33,19 @@ const LISTENING_BARS = [
   { height: 'h-2.5', delay: '600ms' },
 ] as const;
 
-export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit }: Props) {
+const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
+
+export function MessageInput({
+  value,
+  busy,
+  attachment,
+  attachmentResetKey,
+  inputRef,
+  voice,
+  onChange,
+  onAttachmentChange,
+  onSubmit,
+}: Props) {
   const counterId = useId();
   const length = Array.from(value.trim()).length;
   const showCounter = length >= 3_500;
@@ -53,7 +69,20 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
   const isVoiceActive = voiceStatus !== 'idle';
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const micButtonRef = useRef<HTMLButtonElement | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [attachmentError, setAttachmentError] = useState('');
+  const attachmentReadId = useRef(0);
   const prevStatusRef = useRef<SpeechRecognitionStatus>(voiceStatus);
+
+  useLayoutEffect(() => () => {
+    attachmentReadId.current += 1;
+  }, []);
+
+  useLayoutEffect(() => {
+    attachmentReadId.current += 1;
+    setAttachmentError('');
+    if (fileInput.current) fileInput.current.value = '';
+  }, [attachmentResetKey]);
 
   function setTextareaRef(node: HTMLTextAreaElement | null) {
     textareaRef.current = node;
@@ -82,6 +111,10 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
     textarea.setSelectionRange(len, len);
   }, [voiceStatus, voice]);
 
+  useEffect(() => {
+    if (!attachment && fileInput.current) fileInput.current.value = '';
+  }, [attachment]);
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Some browsers report the composition key as 229 at the IME boundary.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -106,8 +139,84 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
     }
   }
 
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const readId = ++attachmentReadId.current;
+    setAttachmentError('');
+
+    if (!/\.txt$/i.test(file.name)) {
+      setAttachmentError('Only plain text (.txt) files are supported');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+
+    if (file.size > MAX_ATTACHMENT_JSON_BYTES) {
+      setAttachmentError('Attachment text must be no larger than 64 KB when JSON-encoded');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (readId !== attachmentReadId.current) return;
+      setAttachmentError('Unable to read the attached text file');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+    if (readId !== attachmentReadId.current) return;
+    if (text.length === 0) {
+      setAttachmentError('Attachment text must not be empty');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+    if (new TextEncoder().encode(JSON.stringify(text)).byteLength > MAX_ATTACHMENT_JSON_BYTES) {
+      setAttachmentError('Attachment text must be no larger than 64 KB when JSON-encoded');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+    if (text.includes('\u0000')) {
+      setAttachmentError('Attachment text must not contain a NUL character');
+      onAttachmentChange?.(undefined);
+      input.value = '';
+      return;
+    }
+
+    onAttachmentChange?.({ name: file.name, text });
+  }
+
+  function removeAttachment() {
+    setAttachmentError('');
+    onAttachmentChange?.(undefined);
+  }
+
   return (
     <>
+      {attachment && (
+        <div className="mx-auto mb-2 max-w-3xl px-2">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-sm text-muted">{attachment.name}</span>
+            <button type="button" aria-label="Remove attachment" onClick={removeAttachment}
+              className="rounded-lg px-2 py-1 text-sm text-danger hover:bg-danger/10">
+              Remove attachment
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            This file is only sent with this message and isn’t saved. Follow-up questions may not be able to reference it.
+          </p>
+        </div>
+      )}
+      {attachmentError && (
+        <p role="alert" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-danger">{attachmentError}</p>
+      )}
       {isVoiceActive && (
         <p role="status" aria-live="polite" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
           {isListening ? 'Listening…' : 'Processing…'}
@@ -128,6 +237,13 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
           onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
           className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
         <div className="flex shrink-0 items-center gap-2">
+          <input ref={fileInput} type="file" accept=".txt" aria-label="Choose text file"
+            className="hidden" onChange={(event) => void handleFileChange(event)} />
+          <button type="button" aria-label="Attach file" disabled={busy || isVoiceActive}
+            onClick={() => fileInput.current?.click()}
+            className="grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-accent/10 disabled:opacity-40">
+            <Icon name="plus" />
+          </button>
           {voice?.supported && isListening && (
             <div aria-hidden="true" data-testid="listening-bars"
               className="flex h-6 w-6 shrink-0 items-center justify-center gap-0.5">

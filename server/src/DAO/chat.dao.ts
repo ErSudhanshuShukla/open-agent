@@ -12,9 +12,17 @@ export class ChatDAO {
     return ChatModel.create({ userId, disabledTools: [...disabledTools], style });
   }
 
-  /** Lists a user's newest chats first, capped at fifty. */
+  /** Lists a user's pinned chats first, followed by recently active chats. */
   async listByUser(userId: string) {
-    return ChatModel.find({ userId }).sort({ updatedAt: -1 }).limit(50).exec();
+    return ChatModel.find({ userId }).sort({ pinnedAt: -1, updatedAt: -1, _id: -1 }).limit(50).exec();
+  }
+  /** Pins or unpins a chat only when it belongs to the supplied user. */
+  async updatePinForUser(chatId: string, userId: string, pinned: boolean) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { pinnedAt: pinned ? new Date() : null } },
+      { new: true, runValidators: true, timestamps: false },
+    ).exec();
   }
 
   /** Finds a chat only when it belongs to the supplied user. */

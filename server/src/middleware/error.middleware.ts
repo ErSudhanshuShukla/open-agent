@@ -35,6 +35,10 @@ export const errorMiddleware: ErrorRequestHandler = (error, _req, res, _next) =>
     sendError(res, 401, 'INVALID_TOKEN', 'The token is invalid or expired');
     return;
   }
+  if (typeof error === 'object' && error !== null && 'type' in error && error.type === 'entity.too.large') {
+    sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'The request is too large. Choose a smaller attachment or shorten your message.');
+    return;
+  }
   if (error instanceof SyntaxError && 'body' in error) {
     sendError(res, 400, 'VALIDATION_ERROR', 'Malformed JSON request body');
     return;

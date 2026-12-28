@@ -52,7 +52,7 @@ type Props = {
                     >
                     <Icon name = {copied ? 'check' : 'copy'} />
 
-                    </IconButton>  
+                    </IconButton>
 
                     <IconButton
 
