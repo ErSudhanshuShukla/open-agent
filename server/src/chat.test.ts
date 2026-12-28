@@ -953,6 +953,59 @@ describe('conversation API', () => {
     expect(await MessageModel.countDocuments({ chatId: chat._id })).toBe(3);
   });
 
+  it('rejects regeneration when a newer user message shares the exact same createdAt timestamp', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'tied-regenerate@example.com');
+    const user = await UserModel.findOne({ email: 'tied-regenerate@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+    const sameTime = new Date('2026-01-01T00:00:00.000Z');
+    const id1 = new mongoose.Types.ObjectId('660000000000000000000001');
+    const id2 = new mongoose.Types.ObjectId('660000000000000000000002');
+    const id3 = new mongoose.Types.ObjectId('660000000000000000000003');
+
+    // Insert out of _id order with identical timestamps to verify the _id tie-breaker deterministically.
+    await MessageModel.collection.insertMany([
+      {
+        _id: id2,
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'assistant',
+        content: 'First answer.',
+        toolsUsed: [],
+        createdAt: sameTime,
+        updatedAt: sameTime,
+      },
+      {
+        _id: id3,
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'Second question.',
+        toolsUsed: [],
+        createdAt: sameTime,
+        updatedAt: sameTime,
+      },
+      {
+        _id: id1,
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'First question.',
+        toolsUsed: [],
+        createdAt: sameTime,
+        updatedAt: sameTime,
+      },
+    ]);
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_REGENERATION');
+    expect(await MessageModel.countDocuments({ chatId: chat._id })).toBe(3);
+  });
+
   it('streams tool lifecycle events and persists tools used', async () => {
     const app = scriptedApp(
       [
