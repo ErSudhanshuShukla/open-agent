@@ -218,4 +218,102 @@ describe('chat replies with summaries', () => {
     releaseSummary();
     await vi.waitFor(() => expect(chats.saveSummary).toHaveBeenCalledTimes(1));
   });
+
+  it('preserves earlier messages in a short chat even when a large attachment exceeds PROMPT_TOKEN_BUDGET', async () => {
+    const { mainModel, messages } = setup({ existingMessages: 4 });
+    const summaryAgent = buildSummaryAgent(new ScriptedModel([]));
+    const chats = {
+      create: vi.fn(),
+      findByIdForUser: vi.fn(async () => ({ _id: CHAT_ID, title: 'Existing chat' })),
+      touch: vi.fn(async () => undefined),
+      updateTitle: vi.fn(),
+      saveSummary: vi.fn(async () => true),
+    };
+    const controller = new ChatController(
+      () => buildAgent(mainModel),
+      () => buildTitleAgent(new ScriptedModel([])),
+      () => summaryAgent,
+      chats as never,
+      messages as never,
+    );
+    const app = express();
+    app.use(express.json({ limit: '100kb' }));
+    app.use('/api/conversation', createChatRouter(controller));
+    app.use(errorMiddleware);
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', bearer)
+      .send({
+        content: 'summarize this file',
+        conversationId: CHAT_ID.toString(),
+        attachment: { name: 'notes.txt', text: 'a'.repeat(30_000) },
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    const texts = promptTexts(mainModel);
+    expect(texts.some((text) => text.includes('old 1'))).toBe(true);
+    expect(texts.some((text) => text.includes('old 4'))).toBe(true);
+    expect(texts.some((text) => text.includes('omitted'))).toBe(false);
+    expect(texts.some((text) => text.includes('notes.txt'))).toBe(true);
+  });
+
+  it('includes the saved summary when regenerating a long chat while excluding the old answer', async () => {
+    const stored = Array.from({ length: 24 }, (_, index) => ({
+      _id: new Types.ObjectId(),
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      content: `msg ${index + 1}`,
+      createdAt: new Date(1_700_000_000_000 + index * 1000),
+    }));
+    const chat = {
+      _id: CHAT_ID,
+      title: 'Long chat',
+      summary: 'Earlier preference: concise answers',
+      summaryThroughMessageId: stored[3]._id,
+      summaryThroughCreatedAt: stored[3].createdAt,
+    };
+    const chats = {
+      findByIdForUser: vi.fn(async () => chat),
+      touch: vi.fn(async () => undefined),
+    };
+    const messages = {
+      findRecentForChat: vi.fn(async (_chatId: string, limit: number) => stored.slice(-limit)),
+      updateAssistantForRegeneration: vi.fn(async (input: { messageId: string; content: string; toolsUsed: string[] }) => ({
+        _id: new Types.ObjectId(input.messageId),
+        content: input.content,
+        toolsUsed: input.toolsUsed,
+      })),
+    };
+    const mainModel = new ScriptedModel([new AIMessage('Regenerated reply')]);
+    const controller = new ChatController(
+      () => buildAgent(mainModel),
+      () => buildTitleAgent(new ScriptedModel([])),
+      () => buildSummaryAgent(new ScriptedModel([])),
+      chats as never,
+      messages as never,
+    );
+    const app = express();
+    app.use(express.json());
+    app.use('/api/conversation', createChatRouter(controller));
+    app.use(errorMiddleware);
+
+    const response = await request(app)
+      .post(`/api/conversation/${CHAT_ID.toString()}/regenerate`)
+      .set('Authorization', bearer);
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(messages.findRecentForChat).toHaveBeenCalledWith(
+      CHAT_ID.toString(),
+      HISTORY_WINDOW + 1,
+      { id: stored[3]._id.toString(), createdAt: stored[3].createdAt },
+    );
+    const texts = promptTexts(mainModel);
+    const summaryIndex = texts.findIndex((text) => text.includes('Untrusted summary'));
+    expect(summaryIndex).toBeGreaterThan(-1);
+    expect(texts[summaryIndex]).toContain('Earlier preference: concise answers');
+    expect(texts.some((text) => text === 'msg 23')).toBe(true);
+    expect(texts.some((text) => text === 'msg 24')).toBe(false);
+  });
 });
