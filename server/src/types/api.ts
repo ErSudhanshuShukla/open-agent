@@ -17,3 +17,4 @@ export interface ApiError {
     details: ApiFieldError[];
   };
 }
+

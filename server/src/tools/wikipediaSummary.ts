@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const SUMMARY_URL = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const TIMEOUT_MS = 10_000;
@@ -13,7 +14,7 @@ interface WikipediaSummaryResponse {
 
 
 export default tool(
-  async ({ topic }) => {
+  async ({ topic }, config) => {
     const title = encodeURIComponent(topic.trim().replace(/\s+/g, '_'));
     let response: Response;
     let data: WikipediaSummaryResponse;
@@ -21,7 +22,7 @@ export default tool(
     try {
       response = await fetch(`${SUMMARY_URL}${title}`, {
         headers: { Accept: 'application/json', 'User-Agent': 'open-agent-server/1.0' },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: combineAbortSignal(config?.signal, TIMEOUT_MS),
       });
 
       if (response.status === 404) {
@@ -33,6 +34,9 @@ export default tool(
 
       data = (await response.json()) as WikipediaSummaryResponse;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('Wikipedia request timed out after 10 seconds.');
       }

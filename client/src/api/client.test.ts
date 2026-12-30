@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { streamMessage } from './chats.ts';
 import { exportUserData, request, setAccessToken, setUnauthorizedHandler } from './client.ts';
 
 const success = <T>(data: T, status = 200) =>
@@ -94,6 +95,22 @@ describe('API client refresh handling', () => {
 
     const nextRequestHeaders = fetchMock.mock.calls[3]?.[1]?.headers as Headers;
     expect(nextRequestHeaders.get('Authorization')).toBeNull();
+  });
+
+  it('passes AbortSignal through streamMessage including on 401 retry', async () => {
+    setAccessToken('expired');
+    const controller = new AbortController();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+      .mockResolvedValueOnce(new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await streamMessage('Hello', 'chat-1', undefined, undefined, undefined, controller.signal);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+    expect(fetchMock.mock.calls[2]?.[1]?.signal).toBe(controller.signal);
   });
 });
 

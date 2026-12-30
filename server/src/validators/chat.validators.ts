@@ -1,4 +1,4 @@
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import { responseStyleNames } from '../agent/responseStyles.js';
 import { tools } from '../agent/toolRegistry.js';
 
@@ -114,6 +114,16 @@ export const branchMessageValidators = [
 export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
+];
+
+/** Validates a search query across conversations. */
+export const searchConversationValidators = [
+  query('q')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Search query must be 2–100 characters'),
 ];
 
 /** Validates the conversation id and its replacement response style. */

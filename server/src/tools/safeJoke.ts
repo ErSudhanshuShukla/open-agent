@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const jokeResponse = z.discriminatedUnion('type', [
   z.object({
@@ -22,10 +23,10 @@ const providerError = z.object({
 
 /** Fetches a keyless safe joke and formats it for the assistant. */
 export default tool(
-  async () => {
+  async (_input, config) => {
     try {
       const response = await fetch('https://v2.jokeapi.dev/joke/Any?safe-mode', {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
 
       if (!response.ok) {
@@ -59,6 +60,9 @@ export default tool(
       if (joke.data.type === 'single') return joke.data.joke;
       return `${joke.data.setup}\n${joke.data.delivery}`;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
           throw new Error('JokeAPI request timed out after 10 seconds');

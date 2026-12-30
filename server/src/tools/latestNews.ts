@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const GOOGLE_NEWS_RSS_URL = 'https://news.google.com/rss/search';
 const MAX_RESULTS = 10;
@@ -157,7 +158,7 @@ function parseFeed(xml: string): NewsArticle[] {
   });
 }
 
-async function fetchArticles(query: string, limit: number): Promise<NewsArticle[]> {
+async function fetchArticles(query: string, limit: number, callerSignal?: AbortSignal): Promise<NewsArticle[]> {
   const searchUrl = new URL(GOOGLE_NEWS_RSS_URL);
 
   searchUrl.search = new URLSearchParams({
@@ -167,13 +168,17 @@ async function fetchArticles(query: string, limit: number): Promise<NewsArticle[
     ceid: 'IN:en',
   }).toString();
 
-  const signal = AbortSignal.timeout(10_000);
+  const signal = combineAbortSignal(callerSignal, 10_000);
 
   let response: Response;
 
   try {
     response = await fetch(searchUrl, { signal });
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
       throw new Error('Google News RSS request timed out after 10 seconds.', {
         cause: error,
@@ -192,6 +197,10 @@ async function fetchArticles(query: string, limit: number): Promise<NewsArticle[
   try {
     xml = await readResponseBody(response);
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (error instanceof ResponseSizeLimitError) throw error;
 
     if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
@@ -230,7 +239,7 @@ async function fetchArticles(query: string, limit: number): Promise<NewsArticle[
 }
 
 export default tool(
-  async ({ query, limit }) => JSON.stringify(await fetchArticles(query, limit)),
+  async ({ query, limit }, config) => JSON.stringify(await fetchArticles(query, limit, config?.signal)),
   {
     name: 'latest_news',
     description:

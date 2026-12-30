@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const showResponse = z.object({
   name: z.string(),
@@ -20,9 +21,9 @@ const showResponse = z.object({
 
 /** Finds the next scheduled episode of a TV show using TVmaze. */
 export default tool(
-  async ({ name }) => {
+  async ({ name }, config) => {
     const url = `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(name)}&embed=nextepisode`;
-    const signal = AbortSignal.timeout(10_000);
+    const signal = combineAbortSignal(config?.signal, 10_000);
     let body: unknown;
 
     try {
@@ -31,6 +32,9 @@ export default tool(
       if (!res.ok) throw new Error(`TV episode lookup failed (HTTP ${res.status}).`);
       body = await res.json();
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('TV episode lookup timed out after 10 seconds.', { cause: error });
       }

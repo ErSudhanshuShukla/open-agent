@@ -44,3 +44,12 @@ After changing dependencies, run `docker compose up --build` again. Each contain
 Both auth screens start the same Passport.js flow at `GET /api/auth/google`. Passport exchanges Google's authorization code on the server. QuietChat checks OAuth state and requires a verified Google email, then creates an account or signs in an existing one. A matching email links to the existing account without removing password login. Leave both credentials blank to keep password sign-in available without Google.
 
 Client checks: `cd client && npm run typecheck && npm run lint && npm test && npm run build`.
+
+## Stopping a streaming reply
+
+When you stop a reply (or disconnect mid-stream):
+
+- Your sent **user message is saved**.
+- Any **partial assistant reply is not saved**. It stays visible in the open tab until you reload or switch chats, then disappears.
+- If the assistant reply **completed before the disconnect**, it stays saved.
+- In-flight model requests, network tool calls, and automatic title generation are aborted when the client disconnects.

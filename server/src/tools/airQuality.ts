@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 interface GeocodingResponse {
   results?: Array<{
@@ -28,7 +29,7 @@ function getAqiCategory(aqi: number): string {
 }
 
 export default tool(
-  async ({ place }) => {
+  async ({ place }, config) => {
     const trimmedPlace = place.trim();
 
     if (!trimmedPlace) {
@@ -48,9 +49,10 @@ export default tool(
 
     try {
       geocodingResponse = await fetch(geocodingUrl, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
-    } catch {
+    } catch (error) {
+      if (isCallerAbort(error, config?.signal)) throw error;
       throw new Error('Failed to fetch location data.');
     }
 
@@ -69,6 +71,8 @@ export default tool(
       );
     }
 
+    config?.signal?.throwIfAborted();
+
     const airQualityUrl = new URL(
       'https://air-quality-api.open-meteo.com/v1/air-quality',
     );
@@ -83,9 +87,10 @@ export default tool(
 
     try {
       airQualityResponse = await fetch(airQualityUrl, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
-    } catch {
+    } catch (error) {
+      if (isCallerAbort(error, config?.signal)) throw error;
       throw new Error('Failed to fetch current air quality.');
     }
 

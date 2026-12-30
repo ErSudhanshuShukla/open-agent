@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const HN_BASE_URL = 'https://hacker-news.firebaseio.com/v0';
 const DEFAULT_LIMIT = 5;
@@ -36,10 +37,13 @@ const itemSchema: z.ZodType<HackerNewsItem | null> = z
   })
   .nullable();
 
-async function fetchWithTimeout(url: string): Promise<Response> {
+async function fetchWithTimeout(url: string, callerSignal?: AbortSignal): Promise<Response> {
   try {
-    return await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    return await fetch(url, { signal: combineAbortSignal(callerSignal, 10_000) });
   } catch (error: unknown) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error('Hacker News request timed out after 10 seconds.', { cause: error });
     }
@@ -52,13 +56,17 @@ function isValidStory(item: HackerNewsItem | null): item is ValidHackerNewsStory
 }
 
 export default tool(
-  async ({ limit = DEFAULT_LIMIT }: HackerNewsTopStoriesInput): Promise<string> => {
-    const idsRes: Response = await fetchWithTimeout(`${HN_BASE_URL}/topstories.json`);
+  async ({ limit = DEFAULT_LIMIT }: HackerNewsTopStoriesInput, config): Promise<string> => {
+    const callerSignal = config?.signal;
+    const idsRes: Response = await fetchWithTimeout(`${HN_BASE_URL}/topstories.json`, callerSignal);
     if (!idsRes.ok) {
       throw new Error(`Hacker News service returned HTTP ${idsRes.status}.`);
     }
 
-    const rawIds: unknown = await idsRes.json().catch(() => null);
+    const rawIds: unknown = await idsRes.json().catch((error: unknown) => {
+      if (isCallerAbort(error, callerSignal)) throw error;
+      return null;
+    });
     const parsedIds = topStoriesSchema.safeParse(rawIds);
     if (!parsedIds.success) {
       throw new Error('Malformed Hacker News top stories response.');
@@ -72,14 +80,19 @@ export default tool(
       throw new Error('No Hacker News top stories found.');
     }
 
+    callerSignal?.throwIfAborted();
+
     const rawItems: Array<HackerNewsItem | null> = await Promise.all(
       candidateIds.map(async (id: number): Promise<HackerNewsItem | null> => {
-        const itemRes: Response = await fetchWithTimeout(`${HN_BASE_URL}/item/${id}.json`);
+        const itemRes: Response = await fetchWithTimeout(`${HN_BASE_URL}/item/${id}.json`, callerSignal);
         if (!itemRes.ok) {
           throw new Error(`Hacker News item request returned HTTP ${itemRes.status}.`);
         }
 
-        const rawItem: unknown = await itemRes.json().catch(() => null);
+        const rawItem: unknown = await itemRes.json().catch((error: unknown) => {
+          if (isCallerAbort(error, callerSignal)) throw error;
+          return null;
+        });
         const parsedItem = itemSchema.safeParse(rawItem);
         if (!parsedItem.success) {
           throw new Error('Malformed Hacker News item response.');

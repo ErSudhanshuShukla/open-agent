@@ -48,6 +48,7 @@ async function refreshAccessToken(): Promise<string | null> {
   }
   return refreshRequest;
 }
+const NO_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/logout'];
 
 export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   if (path === '/auth/refresh') {
@@ -62,7 +63,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'include' });
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+  if (response.status === 401 && retry && !NO_REFRESH_PATHS.includes(path)) {
     let token: string | null;
     try {
       token = await refreshAccessToken();
@@ -75,7 +76,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  if (response.status === 401 && !retry && !path.startsWith('/auth/')) {
+  if (response.status === 401 && !retry && !NO_REFRESH_PATHS.includes(path)) {
     accessToken = null;
     onUnauthorized();
   }

@@ -1,6 +1,7 @@
 // Register every tool here, one alphabetized export per tool file.
 
 export { default as airQuality } from './airQuality.js';
+export { default as analyzeTable } from './analyzeTable.js';
 export { default as arxivSearch } from './arxivSearch.js';
 export { default as bookSearch } from './bookSearch.js';
 export { default as businessDays } from './businessDays.js';
@@ -8,7 +9,9 @@ export { default as calculator } from './calculator.js';
 export { default as cgpaCalculator } from './cgpaCalculator.js';
 export { default as codeforcesProfile } from './codeforcesProfile.js';
 export { default as convertTimeZone } from './convertTimeZone.js';
+export { default as countryFacts } from './countryFacts.js';
 export { default as cryptoPrice } from './cryptoPrice.js';
+export { default as currencyConverter } from './currencyConverter.js';
 export { default as currentTime } from './currentTime.js';
 export { default as dateDifference } from './dateDifference.js';
 export { default as devArticles } from './devArticles.js';
@@ -37,6 +40,7 @@ export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
 export { default as sipCalculator } from './sipCalculator.js';
 export { default as songSearch } from './songSearch.js';
+export { default as sunriseSunset } from './sunriseSunset.js';
 export { default as textStats } from './textStats.js';
 export { default as tvNextEpisode } from './tvNextEpisode.js';
 export { default as tvShowInfo } from './tvShowInfo.js';

@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 /** Common Hugging Face task names the user is likely to ask about. */
 const TASKS = [
@@ -27,7 +28,7 @@ const modelsSchema = z.array(
 
 /** Finds popular AI models on Hugging Face by name, by task, or both. */
 export default tool(
-  async ({ search, task }) => {
+  async ({ search, task }, config) => {
     if (!search && !task) {
       throw new Error('Give a search word, a task, or both');
     }
@@ -39,7 +40,7 @@ export default tool(
     url.searchParams.set('direction', '-1');
     url.searchParams.set('limit', '5');
 
-    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(url.toString(), { signal: combineAbortSignal(config?.signal, 10_000) });
     if (!res.ok) {
       throw new Error(`Hugging Face returned HTTP ${res.status}`);
     }

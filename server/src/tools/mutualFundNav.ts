@@ -1,6 +1,7 @@
 
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const BASE_URL = 'https://api.mfapi.in/mf';
 const FETCH_TIMEOUT = 10_000;
@@ -34,14 +35,18 @@ const navResponseSchema = z.object({
 });
 
 // Reusable API fetch function
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson(url: string, callerSignal?: AbortSignal): Promise<unknown> {
   let response: Response;
 
   try {
     response = await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT),
+      signal: combineAbortSignal(callerSignal, FETCH_TIMEOUT),
     });
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error(
         'Mutual fund API request timed out after 10 seconds.',
@@ -60,6 +65,10 @@ async function fetchJson(url: string): Promise<unknown> {
   try {
     return await response.json();
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error(
         'Mutual fund API request timed out after 10 seconds.',
@@ -72,12 +81,12 @@ async function fetchJson(url: string): Promise<unknown> {
 
 // Mutual fund NAV tool
 export default tool(
-  async ({ schemeName }) => {
+  async ({ schemeName }, config) => {
     // Step 1: Search mutual fund schemes
     const searchUrl =
       `${BASE_URL}/search?q=${encodeURIComponent(schemeName)}`;
 
-    const searchData = await fetchJson(searchUrl);
+    const searchData = await fetchJson(searchUrl, config?.signal);
 
     const searchResult = searchResponseSchema.safeParse(searchData);
 
@@ -99,10 +108,11 @@ export default tool(
     }
 
     // Step 3: Fetch latest NAV
+    config?.signal?.throwIfAborted();
     const navUrl =
       `${BASE_URL}/${bestMatch.schemeCode}/latest`;
 
-    const navData = await fetchJson(navUrl);
+    const navData = await fetchJson(navUrl, config?.signal);
 
     const navResult = navResponseSchema.safeParse(navData);
 

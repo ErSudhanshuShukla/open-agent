@@ -309,6 +309,142 @@ describe('MessageInput', () => {
     }
   });
 
+  it('replaces Send with Stop generating while streaming, does not submit, and returns focus to textarea', () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const { rerender } = render(
+      <MessageInput
+        value="Draft"
+        busy={true}
+        streaming={true}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stopButton).toHaveAttribute('type', 'button');
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
+
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+
+    rerender(
+      <MessageInput
+        value="Draft"
+        busy={false}
+        streaming={false}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const sendButton = screen.getByRole('button', { name: 'Send message' });
+    expect(sendButton).toHaveAttribute('type', 'submit');
+    expect(sendButton).not.toBe(stopButton);
+    expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+  });
+
+  it('stops cleanly with an attachment present without submitting, resending, or getting stuck', () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const onAttachmentChange = vi.fn();
+    const attachment: ChatAttachment = { name: 'notes.txt', text: 'Attached notes' };
+
+    const { rerender } = render(
+      <MessageInput
+        value="Summarize"
+        busy={true}
+        streaming={true}
+        attachment={attachment}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stopButton).toHaveAttribute('type', 'button');
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeDisabled();
+
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onAttachmentChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+
+    rerender(
+      <MessageInput
+        value="Summarize"
+        busy={false}
+        streaming={false}
+        attachment={attachment}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
+  it('cancels an in-flight attachment read when Stop is clicked', async () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const onAttachmentChange = vi.fn();
+    let resolveText!: (value: string) => void;
+    const file = new File(['notes'], 'slow.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: () => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      }),
+    });
+
+    const { rerender } = render(
+      <MessageInput
+        value="Draft"
+        busy={false}
+        streaming={false}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText('Choose text file');
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    rerender(
+      <MessageInput
+        value="Draft"
+        busy={true}
+        streaming={true}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fileInput).toHaveValue('');
+
+    resolveText('notes from slow file');
+    await Promise.resolve();
+    expect(onAttachmentChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('shows an error for a non-text filename', async () => {
     renderInput();
     const file = new File(['image'], 'photo.png', { type: 'image/png' });

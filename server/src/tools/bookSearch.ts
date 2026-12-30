@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 interface OpenLibraryOutput {
   author_name?: string[];
@@ -9,7 +10,7 @@ interface OpenLibraryOutput {
 }
 
 export default tool(
-  async ({ query }): Promise<string | never> => {
+  async ({ query }, config): Promise<string | never> => {
     try {
       const params = new URLSearchParams();
       params.set('q', query);
@@ -17,7 +18,7 @@ export default tool(
       params.set('fields', 'key,title,author_name,first_publish_year');
 
       const response = await fetch(`https://openlibrary.org/search.json?${params.toString()}`, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
 
       if (!response.ok) {
@@ -27,7 +28,8 @@ export default tool(
       let data: unknown;
       try {
         data = await response.json();
-      } catch {
+      } catch (error) {
+        if (isCallerAbort(error, config?.signal)) throw error;
         throw new Error(`openLibrary Api returned invalid json`);
       }
 
@@ -86,6 +88,10 @@ export default tool(
         })
         .join('\n')}`;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error && typeof error === 'object' && 'name' in error && error.name === 'TimeoutError') {
         throw new Error(`Error: openLibrary Api request timed out`);
       }

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const countryResponse = z.object({
   success: z.literal(true),
@@ -10,13 +11,13 @@ const countryResponse = z.object({
 
 /** Looks up the country for a public IP address supplied by the user. */
 export default tool(
-  async ({ ip }) => {
+  async ({ ip }, config) => {
     // isIP also accepts local IPv6 interface names, such as the "%en0" in fe80::1%en0.
     if (isIP(ip) === 0 || ip.includes('%')) {
       throw new Error('Invalid IP address. Enter a public IPv4 or IPv6 address.');
     }
 
-    const signal = AbortSignal.timeout(10_000);
+    const signal = combineAbortSignal(config?.signal, 10_000);
     try {
       const response = await fetch(`https://ipwho.is/${ip}`, { signal });
       if (!response.ok) {
@@ -30,6 +31,9 @@ export default tool(
 
       return `${result.data.country} (${result.data.country_code})`;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('IP lookup timed out after 10 seconds.', { cause: error });
       }

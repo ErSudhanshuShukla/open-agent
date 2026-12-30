@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const MAX_TIMESTAMP_SECONDS = 8_640_000_000_000;
 
@@ -26,13 +27,16 @@ const statusSchema = z.object({
 });
 
 export default tool(
-  async ({ limit }) => {
+  async ({ limit }, config) => {
     let res: Response;
     try {
       res = await fetch('https://codeforces.com/api/contest.list?gym=false', {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
     } catch (error: unknown) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
         throw new Error('Codeforces request timed out after 10 seconds.', { cause: error });
       }
@@ -47,6 +51,9 @@ export default tool(
     try {
       rawResponse = await res.json();
     } catch (error: unknown) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
         throw new Error('Codeforces request timed out after 10 seconds.', { cause: error });
       }

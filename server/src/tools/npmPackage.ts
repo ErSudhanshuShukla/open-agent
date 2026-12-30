@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const packageNameRegex = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
 
@@ -19,7 +20,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ packageName }) => {
+  async ({ packageName }, config) => {
     const validation = packageNameSchema.safeParse(packageName);
 
     if (!validation.success) {
@@ -28,7 +29,7 @@ export default tool(
 
     try {
       const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
 
       if (res.status === 404) {
@@ -53,6 +54,10 @@ export default tool(
         url: `https://www.npmjs.com/package/${validData.data.name}`,
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
           throw new Error('npm registry request timed out after 10 seconds');

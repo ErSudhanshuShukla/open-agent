@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const vcard = z.tuple([z.string(), z.array(z.array(z.unknown()))]);
 const entity = z.object({ roles: z.array(z.string()).optional(), vcardArray: z.unknown() });
@@ -12,15 +13,16 @@ const record = z.object({
 });
 
 export default tool(
-  async ({ domain }) => {
+  async ({ domain }, config) => {
     const res = await fetch(`https://rdap.org/domain/${domain}`, {
       headers: {
         Accept: 'application/rdap+json, application/json',
         'User-Agent': 'QuietChat/1.0 (RDAP client)',
       },
       redirect: 'follow',
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     }).catch((cause: unknown) => {
+      if (isCallerAbort(cause, config?.signal)) throw cause;
       throw new Error('Could not reach the RDAP service.', { cause });
     });
 

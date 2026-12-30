@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const inputSchema = z.object({
   tag: z
@@ -42,7 +43,7 @@ const responseSchema = z.array(
 );
 
 export default tool(
-  async ({ tag, days, limit }) => {
+  async ({ tag, days, limit }, config) => {
     // Default values
     const finalDays = days ?? 7;
     const finalLimit = limit ?? 3;
@@ -54,9 +55,12 @@ export default tool(
 
     try {
       res = await fetch(url, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('DEV.to request timed out after 10 seconds.', {
           cause: error,
@@ -72,7 +76,10 @@ export default tool(
     }
 
     // Convert response into JSON
-    const data = await res.json().catch(() => null);
+    const data = await res.json().catch((error: unknown) => {
+      if (isCallerAbort(error, config?.signal)) throw error;
+      return null;
+    });
 
     // Validate API response using Zod
     const result = responseSchema.safeParse(data);

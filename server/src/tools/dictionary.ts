@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 // The parts of the Free Dictionary API reply that this tool uses.
 const responseSchema = z.array(
@@ -17,7 +18,7 @@ const responseSchema = z.array(
 );
 
 export default tool(
-  async ({ word }) => {
+  async ({ word }, config) => {
     const cleanWord = word.trim().toLowerCase();
 
     // Letters, spaces, hyphens and apostrophes only (e.g. "ice-cream", "don't").
@@ -29,8 +30,9 @@ export default tool(
 
     let res: Response;
     try {
-      res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      res = await fetch(url, { signal: combineAbortSignal(config?.signal, 10_000) });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) throw error;
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('Dictionary request timed out after 10 seconds.', { cause: error });
       }
@@ -42,7 +44,11 @@ export default tool(
     if (!res.ok) throw new Error(`Dictionary service returned HTTP ${res.status}.`);
 
     // If the body isn't valid JSON, use null so the check below reports it as malformed.
-    const result = responseSchema.safeParse(await res.json().catch(() => null));
+    const rawJson = await res.json().catch((error: unknown) => {
+      if (isCallerAbort(error, config?.signal)) throw error;
+      return null;
+    });
+    const result = responseSchema.safeParse(rawJson);
     if (!result.success) throw new Error('Malformed dictionary response.');
 
     const entry = result.data[0];

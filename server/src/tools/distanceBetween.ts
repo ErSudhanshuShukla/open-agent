@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const EARTH_RADIUS_KM = 6371;
@@ -32,14 +33,17 @@ export function haversineKm(from: Coordinates, to: Coordinates): number {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(a));
 }
 
-async function findPlace(query: string): Promise<Place> {
+async function findPlace(query: string, callerSignal?: AbortSignal): Promise<Place> {
   const url = new URL(GEOCODING_URL);
   url.search = new URLSearchParams({ name: query, count: '1', language: 'en', format: 'json' }).toString();
 
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    response = await fetch(url, { signal: combineAbortSignal(callerSignal, 10_000) });
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error(`Looking up "${query}" timed out after 10 seconds.`);
     }
@@ -53,7 +57,10 @@ async function findPlace(query: string): Promise<Place> {
   let data: { results?: Place[] };
   try {
     data = (await response.json()) as { results?: Place[] };
-  } catch {
+  } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
     throw new Error(`Geocoding service returned an invalid response for "${query}".`);
   }
 
@@ -74,8 +81,8 @@ const describePlace = ({ name, admin1, country }: Place) =>
 
 /** Returns the straight-line distance between two places. */
 export default tool(
-  async ({ from, to }) => {
-    const [start, end] = await Promise.all([findPlace(from), findPlace(to)]);
+  async ({ from, to }, config) => {
+    const [start, end] = await Promise.all([findPlace(from, config?.signal), findPlace(to, config?.signal)]);
     const kilometres = haversineKm(start, end);
 
     return `${describePlace(start)} to ${describePlace(end)}: ${Math.round(kilometres)} km (${Math.round(kilometres * MILES_PER_KM)} miles) in a straight line, not the road distance.`;

@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const BASE_GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 
@@ -57,14 +58,18 @@ const weatherConditions: Record<number, string> = {
   99: 'Thunderstorm with heavy hail',
 };
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(url: string, callerSignal?: AbortSignal): Promise<T> {
   let response: Response;
 
   try {
     response = await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT),
+      signal: combineAbortSignal(callerSignal, FETCH_TIMEOUT),
     });
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error('Weather request timed out after 10 seconds.');
     }
@@ -78,14 +83,17 @@ async function fetchJson<T>(url: string): Promise<T> {
 
   try {
     return (await response.json()) as T;
-  } catch {
+  } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
     throw new Error('Weather service returned an invalid response.');
   }
 }
 
 /** Returns current weather conditions for a given place. */
 export default tool(
-  async ({ place }) => {
+  async ({ place }, config) => {
     const geocodingUrl = new URL(BASE_GEOCODING_URL);
 
     geocodingUrl.search = new URLSearchParams({
@@ -95,7 +103,7 @@ export default tool(
       format: 'json',
     }).toString();
 
-    const geocodingData = await fetchJson<GeocodingResponse>(geocodingUrl.toString());
+    const geocodingData = await fetchJson<GeocodingResponse>(geocodingUrl.toString(), config?.signal);
 
     const location = geocodingData.results?.[0];
 
@@ -107,6 +115,8 @@ export default tool(
       throw new Error('Weather service returned invalid location coordinates.');
     }
 
+    config?.signal?.throwIfAborted();
+
     const forecastUrl = new URL(BASE_FORECAST_URL);
 
     forecastUrl.search = new URLSearchParams({
@@ -115,7 +125,7 @@ export default tool(
       current: 'temperature_2m,weather_code',
     }).toString();
 
-    const forecastData = await fetchJson<ForecastResponse>(forecastUrl.toString());
+    const forecastData = await fetchJson<ForecastResponse>(forecastUrl.toString(), config?.signal);
 
     const current = forecastData.current;
 

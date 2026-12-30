@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const COINGECKO_API_URL = 'https://api.coingecko.com/api/v3/simple/price';
 
@@ -26,14 +27,18 @@ interface CoinPrice {
   last_updated_at: number;
 }
 
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson(url: string, callerSignal?: AbortSignal): Promise<unknown> {
   let response: Response;
 
   try {
     response = await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT),
+      signal: combineAbortSignal(callerSignal, FETCH_TIMEOUT),
     });
   } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
+
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error('CoinGecko request timed out after 10 seconds.');
     }
@@ -51,7 +56,10 @@ async function fetchJson(url: string): Promise<unknown> {
 
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    if (isCallerAbort(error, callerSignal)) {
+      throw error;
+    }
     throw new Error('CoinGecko returned an invalid response.');
   }
 }
@@ -111,12 +119,12 @@ function formatChange(change: number): string {
 }
 
 export default tool(
-  async ({ symbol }) => {
+  async ({ symbol }, config) => {
     const coinId = COIN_IDS[symbol];
 
     const url = buildCoinGeckoUrl(coinId);
 
-    const data = await fetchJson(url);
+    const data = await fetchJson(url, config?.signal);
 
     if (typeof data !== 'object' || data === null) {
       throw new Error('CoinGecko returned unexpected data.');

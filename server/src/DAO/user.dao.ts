@@ -47,7 +47,9 @@ export class UserDAO {
       { email, googleId: { $exists: false } },
       { $set: { googleId } },
       { new: true },
-    ).select('+googleId').exec() as Promise<User | null>;
+    )
+      .select('+googleId')
+      .exec() as Promise<User | null>;
   }
 
   /** Replaces the persisted refresh-token hash. */
@@ -58,6 +60,16 @@ export class UserDAO {
   /** Invalidates an account's persisted refresh token. */
   async clearRefreshToken(id: string): Promise<void> {
     await UserModel.updateOne({ _id: id }, { $set: { refreshTokenHash: null } }).exec();
+  }
+
+  /** Updates an account's display name and returns the updated record. */
+  async updateName(id: string, name: string): Promise<User | null> {
+    return UserModel.findByIdAndUpdate(id, { $set: { name } }, { new: true }).exec() as Promise<User | null>;
+  }
+
+  /** Saves a new password hash and invalidates the refresh token. */
+  async updatePassword(id: string, passwordHash: string): Promise<void> {
+    await UserModel.updateOne({ _id: id }, { $set: { passwordHash, refreshTokenHash: null } }).exec();
   }
 }
 

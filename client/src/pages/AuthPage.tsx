@@ -83,7 +83,7 @@ export function AuthPage({ mode }: Props) {
       <main className="flex flex-1 items-center justify-center px-6 pb-16 pt-4 md:px-12">
         <section
           aria-labelledby="auth-title"
-          className="w-full max-w-[440px] rounded-panel bg-surface px-7 py-10 sm:p-12"
+          className="w-full max-w-110 rounded-panel bg-surface px-7 py-10 sm:p-12"
         >
           <h1 id="auth-title" className="font-display text-[32px] leading-tight">
             {registerMode ? 'Create your account' : 'Welcome back'}

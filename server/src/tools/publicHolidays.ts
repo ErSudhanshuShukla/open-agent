@@ -1,6 +1,7 @@
 import { tool } from 'langchain';
 import validator from 'validator';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 const countryCode = z
   .string()
@@ -20,13 +21,13 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ country, year }) => {
+  async ({ country, year }, config) => {
     const apiKey = process.env.CALENDARIFIC_API_KEY?.trim();
     if (!apiKey) throw new Error('Set CALENDARIFIC_API_KEY to look up public holidays.');
 
     const params = new URLSearchParams({ api_key: apiKey, country, year: String(year), type: 'national' });
     const res = await fetch(`https://calendarific.com/api/v2/holidays?${params}`, {
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     });
     if (!res.ok) throw new Error(`Calendarific lookup failed (HTTP ${res.status}).`);
 

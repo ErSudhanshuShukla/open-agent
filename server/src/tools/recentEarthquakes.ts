@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 const earthquakeSchema = z.object({
   properties: z.object({
@@ -14,11 +15,11 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ period, minMagnitude }) => {
+  async ({ period, minMagnitude }, config) => {
     const url = `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${minMagnitude}_${period}.geojson`;
 
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     });
 
     if (!res.ok) {

@@ -1,5 +1,6 @@
 import { tool } from "langchain";
 import { z } from "zod";
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const BASE_TVMAZE_URL = 'https://api.tvmaze.com/singlesearch/shows';
 const FETCH_TIMEOUT = 10_000;
@@ -49,7 +50,7 @@ function cleanSummary(summary: string): string {
 }
 
 export default tool(
-    async ({ name }) => {
+    async ({ name }, config) => {
         const trimmedName = name.trim();
         const url = `${BASE_TVMAZE_URL}?q=${encodeURIComponent(trimmedName)}`;
 
@@ -57,9 +58,12 @@ export default tool(
 
         try {
             response = await fetch(url,{
-                signal : AbortSignal.timeout(FETCH_TIMEOUT)
+                signal : combineAbortSignal(config?.signal, FETCH_TIMEOUT)
             });
         } catch (error) {
+            if (isCallerAbort(error, config?.signal)) {
+              throw error;
+            }
             if (error instanceof Error && error.name === 'TimeoutError') {
               throw new Error('TV show lookup timed out after 10 seconds.');
             }
@@ -79,7 +83,10 @@ export default tool(
 
         try {
           rawData = await response.json();
-        } catch {
+        } catch (error) {
+          if (isCallerAbort(error, config?.signal)) {
+            throw error;
+          }
           throw new Error('TVMaze service returned an invalid JSON response.');
         }
 

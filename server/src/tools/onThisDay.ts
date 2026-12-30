@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 interface WikipediaEvent {
   year: number;
@@ -20,7 +21,7 @@ function isValidDate(month: number, day: number): boolean {
 }
 
 export default tool(
-  async function ({ month, day }) {
+  async function ({ month, day }, config) {
     // Validate the calendar date
     if (!isValidDate(month, day)) {
       throw new Error(`Invalid calendar date: ${month}/${day}.`);
@@ -41,9 +42,12 @@ export default tool(
           Accept: 'application/json',
           'User-Agent': 'QuietChat/1.0 (class project)',
         },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: combineAbortSignal(config?.signal, TIMEOUT_MS),
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('Wikipedia API request timed out.');
       }

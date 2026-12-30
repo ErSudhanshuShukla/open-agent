@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const DATAMUSE_URL = 'https://api.datamuse.com/words';
 const FETCH_TIMEOUT = 10_000;
@@ -22,7 +23,7 @@ interface DatamuseResult {
 
 /** Finds rhymes, synonyms, or related words for writing help. */
 export default tool(
-  async ({ word, relation }) => {
+  async ({ word, relation }, config) => {
     const url = new URL(DATAMUSE_URL);
     url.search = new URLSearchParams({
       [relationParameters[relation]]: word,
@@ -33,9 +34,13 @@ export default tool(
 
     try {
       response = await fetch(url.toString(), {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT),
+        signal: combineAbortSignal(config?.signal, FETCH_TIMEOUT),
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('Datamuse request timed out after 10 seconds.');
       }
@@ -51,7 +56,10 @@ export default tool(
 
     try {
       results = (await response.json()) as DatamuseResult[];
-    } catch {
+    } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       throw new Error('Datamuse returned an invalid response.');
     }
 

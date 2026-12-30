@@ -147,5 +147,4 @@ describe('keyboard shortcuts', () => {
     await user.click(await screen.findByRole('link', { name: 'Old chat' }));
     expect(messageBox()).toHaveValue('unsent draft');
   });
-  
 });

@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
@@ -12,13 +13,13 @@ const ifscResponse = z.object({
 
 /** Looks up the bank, branch, city, and state for an Indian IFSC code. */
 export default tool(
-  async ({ ifsc }) => {
+  async ({ ifsc }, config) => {
     const code = ifsc.trim().toUpperCase();
     if (!IFSC_PATTERN.test(code)) {
       throw new Error('Invalid IFSC code. Enter 11 characters, e.g. HDFC0000001.');
     }
 
-    const signal = AbortSignal.timeout(10_000);
+    const signal = combineAbortSignal(config?.signal, 10_000);
     try {
       const response = await fetch(`https://ifsc.razorpay.com/${code}`, { signal });
       if (response.status === 404) {
@@ -37,6 +38,9 @@ export default tool(
       const place = [BANK, BRANCH || 'Unknown branch', CITY || 'Unknown city', STATE || 'Unknown state'];
       return `${place.join(', ')} (${code})`;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('IFSC lookup timed out after 10 seconds.', { cause: error });
       }

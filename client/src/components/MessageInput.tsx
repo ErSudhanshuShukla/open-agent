@@ -14,6 +14,7 @@ type VoiceControl = {
 type Props = {
   value: string;
   busy: boolean;
+  streaming?: boolean;
   attachment?: ChatAttachment;
   attachmentResetKey?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -21,6 +22,7 @@ type Props = {
   onChange: (value: string) => void;
   onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onStop?: () => void;
 };
 
 const MESSAGE_LIMIT = 4_000;
@@ -38,6 +40,7 @@ const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
 export function MessageInput({
   value,
   busy,
+  streaming = false,
   attachment,
   attachmentResetKey,
   inputRef,
@@ -45,6 +48,7 @@ export function MessageInput({
   onChange,
   onAttachmentChange,
   onSubmit,
+  onStop,
 }: Props) {
   const counterId = useId();
   const length = Array.from(value.trim()).length;
@@ -62,7 +66,6 @@ export function MessageInput({
       ? 'Message exceeds the character limit.'
       : 'Message is back within the character limit.';
   }, [overLimit]);
-
   const voiceStatus = voice?.status ?? 'idle';
   const isListening = voiceStatus === 'listening';
   const isProcessing = voiceStatus === 'processing';
@@ -137,6 +140,13 @@ export function MessageInput({
       voice?.start();
       textareaRef.current?.focus();
     }
+  }
+
+  function handleStopClick() {
+    attachmentReadId.current += 1;
+    if (fileInput.current) fileInput.current.value = '';
+    onStop?.();
+    textareaRef.current?.focus();
   }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -278,10 +288,27 @@ export function MessageInput({
               )}
             </button>
           )}
-          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !length || overLimit}
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
-            <Icon name="arrow-up" />
-          </button>
+          {streaming && onStop ? (
+            <button
+              key="stop"
+              type="button"
+              aria-label="Stop generating"
+              onClick={handleStopClick}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Icon name="square" />
+            </button>
+          ) : (
+            <button
+              key="send"
+              type="submit"
+              aria-label="Send message"
+              disabled={busy || isVoiceActive || !length || overLimit}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
+            >
+              <Icon name="arrow-up" />
+            </button>
+          )}
         </div>
       </form>
     </>

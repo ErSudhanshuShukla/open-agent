@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 const MAX_EXCERPT_LENGTH = 2000;
 
@@ -16,7 +17,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ videoId }) => {
+  async ({ videoId }, config) => {
     const apiKey = process.env.YOUTUBE_TRANSCRIPT_API_KEY?.trim();
     if (!apiKey) throw new Error('Set YOUTUBE_TRANSCRIPT_API_KEY to fetch YouTube transcripts.');
 
@@ -25,7 +26,7 @@ export default tool(
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       // captions_only makes sure a request never uses paid audio transcription.
       body: JSON.stringify({ video: videoId, mode: 'captions_only' }),
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     });
 
     if (res.status === 401) throw new Error('The YouTube transcript API key is invalid.');

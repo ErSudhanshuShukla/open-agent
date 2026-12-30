@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 const XML_ENTITIES: Record<string, string> = {
   '&amp;': '&',
@@ -39,7 +40,7 @@ function parseEntry(entryXml: string): string {
 }
 
 const arxivSearch = tool(
-  async ({ query, maxResults = 3 }) => {
+  async ({ query, maxResults = 3 }, config) => {
     const params = new URLSearchParams({
       search_query: `all:${query}`,
       start: '0',
@@ -49,7 +50,7 @@ const arxivSearch = tool(
     const url = 'https://export.arxiv.org/api/query?' + params.toString();
 
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     });
 
     if (!res.ok) {

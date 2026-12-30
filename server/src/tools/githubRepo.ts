@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 // GitHub usernames: 1-39 chars, alphanumeric or single hyphens, no leading/trailing hyphen.
 const ownerSchema = z.string().regex(/^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i, 'Invalid GitHub owner name');
@@ -23,7 +24,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ owner, repo }) => {
+  async ({ owner, repo }, config) => {
     if (!ownerSchema.safeParse(owner).success) {
       throw new Error('Invalid GitHub owner name');
     }
@@ -37,7 +38,7 @@ export default tool(
         `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
         {
           headers: { Accept: 'application/vnd.github+json' },
-          signal: AbortSignal.timeout(10_000),
+          signal: combineAbortSignal(config?.signal, 10_000),
         },
       );
 
@@ -68,6 +69,10 @@ export default tool(
         url: validData.data.html_url,
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
           throw new Error('GitHub API request timed out after 10 seconds');

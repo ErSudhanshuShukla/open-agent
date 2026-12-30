@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const SEARCH_URL = 'https://www.themealdb.com/api/json/v1/1/search.php?s=';
 const TIMEOUT_MS = 10_000;
@@ -29,12 +30,12 @@ function extractIngredients(meal: MealRecord): string[] {
 }
 
 export default tool(
-  async ({ dish }) => {
+  async ({ dish }, config) => {
     let data: unknown;
 
     try {
       const response = await fetch(`${SEARCH_URL}${encodeURIComponent(dish)}`, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: combineAbortSignal(config?.signal, TIMEOUT_MS),
       });
 
       if (!response.ok) {
@@ -43,10 +44,12 @@ export default tool(
 
       try {
         data = await response.json();
-      } catch {
+      } catch (error) {
+        if (isCallerAbort(error, config?.signal)) throw error;
         throw new Error('TheMealDB returned invalid JSON.');
       }
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) throw error;
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('TheMealDB request timed out after 10 seconds.');
       }

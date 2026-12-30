@@ -23,8 +23,16 @@ export type Message = {
   content: string;
   toolsUsed?: string[];
   usage?: TokenUsage;
+  stopped?: boolean;
 };
 export type ChatAttachment = { name: string; text: string };
+
+export type MessageSearchResult = {
+  chatId: string;
+  chatTitle: string;
+  messageId: string;
+  snippet: string;
+};
 
 export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
@@ -38,18 +46,28 @@ export async function listMessages(chatId: string): Promise<Message[]> {
   return (await request<{ messages: Message[] }>(`/conversation/${chatId}/messages`)).messages;
 }
 
+export async function searchMessages(q: string): Promise<MessageSearchResult[]> {
+  return (
+    await request<{ results: MessageSearchResult[] }>(`/conversation/search?q=${encodeURIComponent(q)}`)
+  ).results;
+}
+
 export async function updateChatTools(chatId: string, disabledTools: string[]): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/tools`, {
-    method: 'PATCH',
-    body: JSON.stringify({ disabledTools }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/tools`, {
+      method: 'PATCH',
+      body: JSON.stringify({ disabledTools }),
+    })
+  ).conversation;
 }
 
 export async function updateChatStyle(chatId: string, style: ResponseStyle): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/style`, {
-    method: 'PATCH',
-    body: JSON.stringify({ style }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/style`, {
+      method: 'PATCH',
+      body: JSON.stringify({ style }),
+    })
+  ).conversation;
 }
 
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
@@ -71,10 +89,11 @@ export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
 }
 
 export async function branchChat(chatId: string, messageId: string): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(
-    `/conversation/${chatId}/messages/${messageId}/branch`,
-    { method: 'POST' },
-  )).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/messages/${messageId}/branch`, {
+      method: 'POST',
+    })
+  ).conversation;
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
@@ -84,6 +103,7 @@ export function streamMessage(
   attachment?: ChatAttachment,
   disabledTools?: string[],
   style?: ResponseStyle,
+  signal?: AbortSignal,
 ): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
@@ -94,6 +114,7 @@ export function streamMessage(
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
     }),
+    signal,
   });
 }
 

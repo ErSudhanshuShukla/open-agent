@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const PIN_PATTERN = /^[1-9]\d{5}$/;
 
@@ -18,12 +19,12 @@ const zippopotamResponse = z.object({
 
 /** Looks up the Indian state and post offices for a 6-digit PIN code supplied by the user. */
 export default tool(
-  async ({ pin }) => {
+  async ({ pin }, config) => {
     if (!PIN_PATTERN.test(pin)) {
       throw new Error('Invalid PIN code. Enter a 6-digit Indian PIN code that does not start with 0.');
     }
 
-    const signal = AbortSignal.timeout(10_000);
+    const signal = combineAbortSignal(config?.signal, 10_000);
     try {
            const response = await fetch('https://zippopotam.us' + '/in/' + pin, { signal });
       if (response.status === 404) {
@@ -46,6 +47,9 @@ export default tool(
 
       return `${pin}, ${firstPlace.state} (${firstPlace['state abbreviation']}): ${visiblePlaces}${suffix}`;
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('Postal code lookup timed out after 10 seconds.', { cause: error });
       }

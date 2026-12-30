@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const DNS_API_URL = 'https://dns.google/resolve';
 const FETCH_TIMEOUT = 10_000;
@@ -33,7 +34,7 @@ function isValidDomain(domain: string): boolean {
 
 /** Looks up DNS records for a domain using Google Public DNS. */
 export default tool(
-  async ({ domain, type }) => {
+  async ({ domain, type }, config) => {
     const normalizedDomain = domain.trim().toLowerCase();
 
     if (!isValidDomain(normalizedDomain)) {
@@ -46,13 +47,17 @@ export default tool(
       type,
     }).toString();
 
-    const signal = AbortSignal.timeout(FETCH_TIMEOUT);
+    const signal = combineAbortSignal(config?.signal, FETCH_TIMEOUT);
 
     let response: Response;
 
     try {
       response = await fetch(url.toString(), { signal });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('DNS lookup timed out after 10 seconds.', { cause: error });
       }
@@ -69,6 +74,9 @@ export default tool(
     try {
       data = await response.json();
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       throw new Error('The DNS lookup service returned invalid JSON.', { cause: error });
     }
 

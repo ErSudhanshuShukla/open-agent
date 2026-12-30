@@ -1,5 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const handleSchema = z
   .string()
@@ -25,7 +26,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ handle }) => {
+  async ({ handle }, config) => {
     const parsedHandle = handleSchema.safeParse(handle);
 
     if (!parsedHandle.success) {
@@ -33,7 +34,7 @@ export default tool(
     }
 
     const normalizedHandle = parsedHandle.data;
-    const signal = AbortSignal.timeout(10_000);
+    const signal = combineAbortSignal(config?.signal, 10_000);
 
     try {
       const response = await fetch(
@@ -88,6 +89,9 @@ export default tool(
         profileLink: `https://codeforces.com/profile/${encodeURIComponent(user.handle)}`,
       });
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('Codeforces request timed out after 10 seconds.', { cause: error });
       }

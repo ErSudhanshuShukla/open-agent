@@ -2563,6 +2563,201 @@ describe('chat workspace', () => {
       expect(newChatButton).toHaveFocus();
     });
   });
+
+  describe('stop generating', () => {
+    function createAbortableStream(signal?: AbortSignal) {
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          controller = ctrl;
+          signal?.addEventListener(
+            'abort',
+            () => {
+              try {
+                ctrl.error(new DOMException('The operation was aborted.', 'AbortError'));
+              } catch {
+                // Stream may already be closed.
+              }
+            },
+            { once: true },
+          );
+        },
+      });
+      return {
+        stream,
+        push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+        close: () => controller.close(),
+      };
+    }
+
+    it('passes AbortSignal, hides Stop on done while the stream stays open for title, and hides Stop on error', async () => {
+      const signals: Array<AbortSignal | null | undefined> = [];
+      const streams: Array<ReturnType<typeof createAbortableStream>> = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          signals.push(init.signal);
+          const stream = createAbortableStream(init.signal ?? undefined);
+          streams.push(stream);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(1));
+      expect(signals[0]).toBeInstanceOf(AbortSignal);
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+
+      await act(async () => {
+        streams[0].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[0].push('event: done\ndata: {"messageId":"reply-1","text":"Done text","toolsUsed":[]}\n\n');
+      });
+      // Stream is still open waiting for title, but Stop must already be hidden.
+      expect(await screen.findByText('Done text')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+      await act(async () => {
+        streams[0].push('event: title\ndata: {"conversationId":"chat-1","title":"Updated Kyoto"}\n\n');
+        streams[0].close();
+      });
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(2));
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+
+      await act(async () => {
+        streams[1].push('event: error\ndata: {"message":"Temporary error"}\n\n');
+      });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Temporary error');
+      expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+
+      await act(async () => {
+        streams[1].close();
+      });
+    });
+
+    it('removes an empty pending reply, clears active tools, shows no error, and reloads chats if stopped before conversation event', async () => {
+      let streamSignal: AbortSignal | undefined;
+      let stream!: ReturnType<typeof createAbortableStream>;
+      let listCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          streamSignal = init.signal ?? undefined;
+          stream = createAbortableStream(streamSignal);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') {
+          listCalls += 1;
+          return Response.json({ success: true, data: { conversations: chats } });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      const initialListCalls = listCalls;
+
+      await user.type(input, 'Hello{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+      await act(async () => {
+        stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
+      });
+      expect(await screen.findByText(/calculator/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+
+      await waitFor(() => expect(streamSignal?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(input).toHaveFocus();
+      await waitFor(() => expect(listCalls).toBeGreaterThan(initialListCalls));
+    });
+
+    it('keeps partial text without error when stopped mid-stream and streams a second message cleanly', async () => {
+      const signals: Array<AbortSignal | undefined> = [];
+      const streams: Array<ReturnType<typeof createAbortableStream>> = [];
+      let listCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          const signal = init.signal ?? undefined;
+          signals.push(signal);
+          const stream = createAbortableStream(signal);
+          streams.push(stream);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') {
+          listCalls += 1;
+          return Response.json({ success: true, data: { conversations: chats } });
+        }
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      const listCallsBeforeSend = listCalls;
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First prompt{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(1));
+
+      await act(async () => {
+        streams[0].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[0].push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
+        streams[0].push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+
+      await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(2);
+      expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+      expect(listCalls).toBe(listCallsBeforeSend);
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second prompt{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(2));
+      expect(signals[1]?.aborted).toBe(false);
+
+      await act(async () => {
+        streams[1].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[1].push('event: token\ndata: {"text":"Complete second answer"}\n\n');
+        streams[1].push('event: done\ndata: {"messageId":"reply-2","text":"Complete second answer","toolsUsed":[]}\n\n');
+        streams[1].close();
+      });
+
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+      expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('isNearBottom', () => {

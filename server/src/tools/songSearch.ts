@@ -1,5 +1,6 @@
 import { tool } from "langchain";
 import { z } from "zod";
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const songSearchSchema = z.object({
     query: z
@@ -8,7 +9,7 @@ const songSearchSchema = z.object({
         .min(1, "Song name is required.")
         .max(100, "Song name cannot exceed 100 characters.")
         .describe('Name of the song to search for. Example: "Kesariya"'),
-    
+
     limit: z
         .number()
         .int()
@@ -46,13 +47,13 @@ function formatSong(track: ITuneTrack): string {
             !Number.isNaN(Date.parse(track.releaseDate))
             ? new Date(track.releaseDate).getUTCFullYear()
             : undefined;
-    
+
     const duration = typeof track.trackTimeMillis === "number" &&
         Number.isFinite(track.trackTimeMillis) &&
         track.trackTimeMillis >= 0
         ? formatDuration(track.trackTimeMillis)
         : undefined;
-    
+
     const fields = [
         track.trackName && `Song : ${track.trackName}`,
         track.artistName && `Artist: ${track.artistName}`,
@@ -66,7 +67,7 @@ function formatSong(track: ITuneTrack): string {
 }
 
 
-async function searchSongs(query: string, limit: number): Promise<string> {
+async function searchSongs(query: string, limit: number, callerSignal?: AbortSignal): Promise<string> {
     const params = new URLSearchParams({
         term: query,
         media: "music",
@@ -79,12 +80,15 @@ async function searchSongs(query: string, limit: number): Promise<string> {
 
     let response: Response;
 
-    
+
     try {
         response = await fetch(url, {
-            signal: AbortSignal.timeout(10_000),
+            signal: combineAbortSignal(callerSignal, 10_000),
         });
     } catch (error) {
+        if (isCallerAbort(error, callerSignal)) {
+            throw error;
+        }
         if (error instanceof Error && error.name === "TimeoutError") {
             throw new Error("Song search request timed out after 10 seconds.");
         }
@@ -96,7 +100,7 @@ async function searchSongs(query: string, limit: number): Promise<string> {
         );
     }
 
-    
+
     if (response.status === 403 || response.status === 429) {
         throw new Error("Too many requests. Please try again later.");
     }
@@ -109,11 +113,14 @@ async function searchSongs(query: string, limit: number): Promise<string> {
 
     try {
         data = await response.json();
-    } catch {
+    } catch (error) {
+        if (isCallerAbort(error, callerSignal)) {
+            throw error;
+        }
         throw new Error("Song search returned invalid JSON data.");
     }
 
-    
+
     if (
         typeof data !== "object" ||
         data === null ||
@@ -135,7 +142,7 @@ async function searchSongs(query: string, limit: number): Promise<string> {
         throw new Error(`No songs found for "${query}".`);
     }
 
-    
+
     const formattedSongs = results
         .map(formatSong)
         .filter((song) => song.length > 0)
@@ -152,15 +159,15 @@ async function searchSongs(query: string, limit: number): Promise<string> {
 
 
 export default  tool(
-    async ({ query, limit }) => {
-        return searchSongs(query,limit)
+    async ({ query, limit }, config) => {
+        return searchSongs(query, limit, config?.signal)
     }, {
         name: "song_search",
         description:
             "Search for songs by name using Apple Music's Indian catalog. " +
             "Use this tool when the user asks who sang a song, which album " +
             "it belongs to, its release year, duration, or wants matching songs.",
-        
+
         schema:songSearchSchema
     }
 )
